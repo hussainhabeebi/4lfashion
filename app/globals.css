@@ -793,3 +793,13 @@ main>section.h-visit{display:grid;grid-template-columns:1fr 1.2fr;gap:0;max-widt
 .pc-card details{margin-top:10px;font-size:11px}.pc-card summary{cursor:pointer;color:var(--muted)}
 .pc-reference td{vertical-align:top}.pc-reference td:first-child{white-space:nowrap}
 @media(max-width:760px){.pc-events{grid-template-columns:1fr}.pc-reference td:first-child{white-space:normal}.pc-field>span{flex-wrap:wrap}}
+/* Virtual try-on (product page) */
+.try-on-open{display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;width:100%;justify-content:center}
+.try-on{display:grid;gap:10px;padding:14px;margin:0 0 14px;border:1px solid var(--line,#e5e0d8);border-radius:10px}
+.try-on b{display:inline-flex;align-items:center;gap:6px}
+.try-on p{margin:0;font-size:14px}
+.try-on-pick{display:inline-block;cursor:pointer;text-decoration:underline;font-size:14px}
+.try-on-pick input{display:none}
+.try-on-images{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.try-on-images img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#f4f1ec}
+.try-on-error{color:#b3261e}
