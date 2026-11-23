@@ -26,6 +26,7 @@ export function sizeCharts(settings: Settings): SizeChart[] {
 const STEPS = [
   {set: 'M-4XL', drop: ['XS', 'S'], add: ['3XL', '4XL']},
   {set: 'M-5XL', drop: [] as string[], add: ['5XL']},
+  {set: 'M-6XL', drop: [] as string[], add: ['6XL']},
 ];
 export const SIZE_SET = STEPS[STEPS.length - 1].set;
 const norm = (s: unknown) => String(s).trim().toUpperCase();

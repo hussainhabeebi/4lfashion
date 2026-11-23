@@ -125,7 +125,7 @@ function WelcomeTab({api, money, onOpen, notify, welcome}: Common & {welcome?: {
     <div className="q-family">{rows.map((r, i) => <div key={i} className="q-member">
       <label>Who<input value={r.who} maxLength={30} onChange={e => up(i, 'who', e.target.value)} placeholder="Me, Wife, Daughter…"/></label>
       <label>Age<input type="number" min={1} max={99} value={r.age} onChange={e => up(i, 'age', e.target.value)} placeholder="optional"/></label>
-      <label>Size<select value={r.size} onChange={e => up(i, 'size', e.target.value)}><option value="">Not sure</option>{['M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'].map(s => <option key={s}>{s}</option>)}</select></label>
+      <label>Size<select value={r.size} onChange={e => up(i, 'size', e.target.value)}><option value="">Not sure</option>{['M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL'].map(s => <option key={s}>{s}</option>)}</select></label>
       {rows.length > 1 && <button aria-label="Remove" className="icon" onClick={() => setRows(x => x.filter((_, j) => j !== i))}><X size={16}/></button>}
     </div>)}
       {rows.length < 6 && <button className="text-link" onClick={() => setRows(r => [...r, {who: '', age: '', size: ''}])}><Plus size={14}/> Add family member</button>}

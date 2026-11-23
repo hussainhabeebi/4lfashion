@@ -5,7 +5,7 @@
 
 // ---------- Sizes and cuts ----------
 
-const SIZE_ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
+const SIZE_ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL'];
 export const normSize = (s: unknown) => { const v = String(s ?? '').trim().toUpperCase(); return v === '2XL' ? 'XXL' : v; };
 export const sizeIndex = (s: unknown) => SIZE_ORDER.indexOf(normSize(s));
 export const sortSizes = (sizes: string[]) => [...new Set(sizes)].filter(s => sizeIndex(s) >= 0).sort((a, b) => sizeIndex(a) - sizeIndex(b));
