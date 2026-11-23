@@ -111,8 +111,73 @@ assert.equal(sql.prepare("SELECT COUNT(*) n FROM records WHERE kind='order' AND 
 assert.equal(sql.prepare('SELECT COUNT(*) n FROM auth_users WHERE id=?').get('alice').n,0);assert.equal(sql.prepare('SELECT COUNT(*) n FROM auth_sessions WHERE user_id=?').get('alice').n,0);
 assert.equal((await post('deleteCustomer',{id:cid})).status,404);
 
+// ---- Returns after delivery (staff) ----
+{const ordersLib=await import(ordersUrl);
+const admins=async()=>(await get('admin')).data;
+// Net sales exactly as the admin dashboard computes them: not cancelled, not test, total minus returns.
+const netSales=d=>d.order.filter(o=>!o.test&&o.status!=='Cancelled').reduce((n,o)=>n+ordersLib.netTotal(o),0);
+const mgr={userId:'mgr',email:'mgr@example.test',displayName:'Manager'},adm={userId:'adm',email:'adm@example.test',displayName:'Ada Admin'};
+for(const [u,role] of [[mgr,'manager'],[adm,'admin']])sql.prepare('INSERT INTO records(id,kind,data,owner,created) VALUES(?,?,?,?,?)').run('staff-'+u.userId,'staff',JSON.stringify({email:u.email,role,name:u.displayName}),null,new Date().toISOString());
+// 1. Create an order: 2 × p1-L and 1 × p2-L with a 10% coupon, cash on delivery
+as(alice);const sL1=stock('p1-L'),sL2=stock('p2-L');
+let rr=await post('checkout',{requestId:crypto.randomUUID(),name:'Rita Return',email:alice.email,phone:'55551234',address:'Building 9',items:[{variant:'p1-L',qty:2},{variant:'p2-L',qty:1}],coupon:'WELCOME10'});
+assert.equal(rr.status,200,JSON.stringify(rr.data));const rid=rr.data.id,o0=rr.data;assert.ok(o0.discount>0,'order has a discount');
+assert.equal(stock('p1-L'),sL1-2);assert.equal(stock('p2-L'),sL2-1);
+const ret=(u,data)=>{as(u);return post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Wrong size',...data})};
+// Not delivered yet -> refused
+assert.equal((await ret(owner,{items:{'p1-L':1}})).status,400,'only delivered/completed orders');
+as(owner);assert.equal((await post('orderStatus',{id:rid,status:'Shipped',notify:false})).status,200);assert.equal((await post('orderStatus',{id:rid,status:'Delivered',notify:false})).status,200);
+// Permissions: customers, signed-out visitors and managers cannot process returns
+assert.equal((await ret(alice,{items:{'p1-L':1}})).status,403,'customer');assert.equal((await ret(null,{items:{'p1-L':1}})).status,403,'signed out');
+let m=await ret(mgr,{items:{'p1-L':1}});assert.equal(m.status,403,'manager');assert.match(m.data.error,/owners and administrators/);
+// Validation
+assert.equal((await ret(adm,{items:{'p1-L':3}})).status,400,'more than purchased');assert.equal((await ret(adm,{items:{'p1-L':1.5}})).status,400);
+assert.equal((await ret(adm,{items:{'p9-L':1}})).status,400,'not in the order');assert.equal((await ret(adm,{items:{'p1-L':0}})).status,400,'nothing chosen');
+assert.equal((await ret(adm,{items:{'p1-L':1},reason:'Bored'})).status,400,'reason must be one of the list');
+as(adm);assert.equal((await post('orderReturn',{id:rid,requestId:'nope',reason:'Damaged',items:{'p1-L':1}})).status,400,'request ID required');
+assert.equal(stock('p1-L'),sL1-2,'failed attempts change nothing');
+// A concurrent change between reading the order and saving the return: nothing at all is written
+const salesBefore=netSales(await admins()),origBatch=db.batch;db.batch=async stmts=>{db.batch=origBatch;sql.prepare("UPDATE records SET data=json_set(data,'$.version',COALESCE(json_extract(data,'$.version'),0)+1) WHERE id=?").run(rid);return origBatch(stmts)};
+m=await ret(adm,{items:{'p1-L':1}});assert.equal(m.status,409,JSON.stringify(m.data));
+assert.equal(stock('p1-L'),sL1-2,'no restock on conflict');assert.equal(sql.prepare("SELECT COUNT(*) n FROM records WHERE kind='orderReturn'").get().n,0,'no return record on conflict');
+// 2. Return 1 item: stock back on the exact variant, refund = price after discount, sale reduced, total kept
+const reqId=crypto.randomUUID();as(adm);
+let r1=await post('orderReturn',{id:rid,requestId:reqId,reason:'Wrong size',note:'Customer wants L in another colour',items:{'p1-L':1}});
+assert.equal(r1.status,200,JSON.stringify(r1.data));
+const line=o0.items.find(l=>l.variant==='p1-L'),rate=o0.discount/o0.subtotal,refund1=Math.round(line.price*(1-rate));
+assert.equal(stock('p1-L'),sL1-1,'returned unit back in stock');assert.equal(stock('p2-L'),sL2-1,'other variant untouched');
+assert.equal(r1.data.return.amount,refund1);assert.equal(r1.data.return.qty,1);assert.equal(r1.data.return.processedBy,adm.email);assert.equal(r1.data.return.processedByName,'Ada Admin');
+let ord=r1.data.order;assert.equal(ord.total,o0.total,'original total never overwritten');assert.equal(ord.returnedAmount,refund1);assert.equal(ordersLib.netTotal(ord),o0.total-refund1);
+assert.equal(ord.status,'Partially Returned');assert.equal(ord.refundDue||0,0,'unpaid COD order: no refund due');assert.equal(ord.items.find(l=>l.variant==='p1-L').returnedQty,1);
+assert.ok(ord.timeline.some(e=>e.type==='return'&&e.by===adm.email&&/Wrong size/.test(e.message)));
+const salesAfter=netSales(await admins());assert.equal(salesBefore-salesAfter,refund1,'dashboard/report sales reduced by exactly the refund');
+const ad=await admins();assert.equal(ad.orderReturn.length,1);assert.equal(ad.orderReturn[0].orderId,rid);assert.equal(ad.orderReturn[0].reason,'Wrong size');
+assert.ok(ad.activity.some(a=>a.actor===adm.email&&a.action.includes('Return ')&&a.action.includes(rid)),'activity log names the admin');
+// Duplicate submit (double click / retry) does nothing
+let dup=await post('orderReturn',{id:rid,requestId:reqId,reason:'Wrong size',items:{'p1-L':1}});assert.equal(dup.status,200);assert.equal(dup.data.duplicate,true);
+assert.equal(stock('p1-L'),sL1-1);assert.equal(sql.prepare("SELECT COUNT(*) n FROM records WHERE kind='orderReturn'").get().n,1);
+assert.equal((await post('orderReturn',{id:rid,requestId:reqId,reason:'Wrong size',items:{'p2-L':1}})).data.duplicate,true,'same request ID never creates a second return');
+// Only what is left can be returned: 1 × p1-L remains
+assert.equal((await post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Damaged',items:{'p1-L':2}})).status,400);
+// Status is owned by returns; paying is still possible
+as(owner);assert.equal((await post('orderStatus',{id:rid,status:'Completed',notify:false})).status,400);
+let pd=await post('orderStatus',{id:rid,status:'Partially Returned',paid:true,notify:false});assert.equal(pd.status,200,JSON.stringify(pd.data));assert.equal(pd.data.order.paid,true);
+// 3. Return everything else on the now-paid order: status Returned, refund due added, per-line refunds add up exactly
+let r2=await post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Damaged',items:{'p1-L':1,'p2-L':1}});assert.equal(r2.status,200,JSON.stringify(r2.data));
+ord=r2.data.order;const p2line=o0.items.find(l=>l.variant==='p2-L');
+assert.equal(ord.status,'Returned');assert.equal(stock('p1-L'),sL1);assert.equal(stock('p2-L'),sL2);
+assert.equal(ord.returnedAmount,Math.round(line.price*2*(1-rate))+Math.round(p2line.price*(1-rate)),'no rounding drift across partial returns');
+assert.equal(ord.refundDue,r2.data.return.amount,'paid order: refund added to refund due');assert.equal(r2.data.return.refundDueAdded,true);
+assert.equal(ordersLib.netTotal(ord),o0.total-ord.returnedAmount);assert.ok(ordersLib.netTotal(ord)>=o0.shipping,'delivery is not refunded');
+assert.equal((await post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Other',items:{'p1-L':1}})).status,400,'nothing left to return');
+r=await post('orderRefund',{id:rid,method:'Cash',notify:false});assert.equal(r.status,200);assert.equal(r.data.order.refundDue,0);assert.equal(r.data.order.refunded,r2.data.return.amount);
+// Customer sees the returned quantities on their own order, but not the staff note
+as(alice);const mine=(await get('account')).data.orders.find(o=>o.id===rid);assert.equal(mine.items.find(l=>l.variant==='p1-L').returnedQty,2);
+assert.ok(!JSON.stringify(mine).includes('another colour'),'staff note is not shown to the customer');
+}
+
 // Without provider keys nothing is sent and checkout still works
 for(const k of Object.keys(globalThis.__testEnv))if(k!=='DB')delete globalThis.__testEnv[k];sent.length=0;as(alice);
 r=await post('checkout',{requestId:crypto.randomUUID(),name:'Alice',email:alice.email,phone:'55551234',address:'B1',items:[{variant:'p2-L',qty:1}]});assert.equal(r.status,200);assert.equal(sent.length,0);
 
-console.log('PASS: order cancellation (whole and by item) with restock and totals, customer/staff permissions, refunds, staff notes, timelines, email and WhatsApp notifications.');
+console.log('PASS: order cancellation (whole and by item) with restock and totals, customer/staff permissions, refunds, staff notes, timelines, email and WhatsApp notifications, and staff returns (permissions, validation, atomic restock, refund after discount, net sales, duplicates, statuses).');

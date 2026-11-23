@@ -43,7 +43,7 @@ let r=await post('integrationCreate',{data:{name:'Leadvyne',platform:'leadvyne',
 assert.equal(r.status,200,JSON.stringify(r.data));
 const {apiKey,signingSecret}=r.data,lv=r.data.integration;
 assert.match(apiKey,/^4lf_[a-f0-9]{40}$/);assert.match(signingSecret,/^whsec_/);
-assert.deepEqual(lv.scopes,['orders:read','products:read']);assert.equal(lv.events.length,8);assert.equal(lv.hasHeaderValue,true);
+assert.deepEqual(lv.scopes,['orders:read','products:read']);assert.equal(lv.events.length,9);assert.equal(lv.hasHeaderValue,true);
 const stored=sql.prepare("SELECT data FROM records WHERE id=?").get(lv.id).data;assert.ok(!stored.includes(apiKey),'API key is never stored in plain text');
 const adminData=JSON.stringify((await get('admin')).data);
 assert.ok(adminData.includes(lv.id));for(const s of [apiKey,signingSecret,'lv_secret_123',JSON.parse(stored).keyHash])assert.ok(!adminData.includes(s),'admin payload hides secrets');
@@ -96,6 +96,25 @@ const p1=(await get('admin')).data.product.find(p=>p.id==='p1');hooks.length=0;
 assert.equal((await post('save',{kind:'product',id:'p1',data:{...p1,price:199}})).status,200);
 const pu=hooks.find(h=>h.data.event==='product.updated');assert.ok(pu,'product edit pushed');assert.equal(pu.data.data.price,199);
 
+// Returns: pushed as order.returned (with the return) + inventory.updated, and pullable from /returns
+{as(alice);let rr=await post('checkout',{requestId:crypto.randomUUID(),name:'Alice Smith',email:alice.email,phone:'55551234',address:'Building 1',items:[{variant:'p2-M',qty:2}]});assert.equal(rr.status,200);const rid=rr.data.id;
+as(owner);assert.equal((await post('orderStatus',{id:rid,status:'Delivered',notify:false})).status,200);await settle();hooks.length=0;
+rr=await post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Damaged',items:{'p2-M':1}});assert.equal(rr.status,200,JSON.stringify(rr.data));await settle();
+const rh=hooks.find(h=>h.data.event==='order.returned');assert.ok(rh,'order.returned pushed');
+assert.equal(rh.data.data.status,'Partially Returned');assert.equal(rh.data.data.items[0].returned_quantity,1);assert.equal(rh.data.data.items[0].kept_quantity,1);
+assert.equal(rh.data.data.returned_amount,rr.data.return.amount/100);assert.equal(rh.data.data.net_total,(rr.data.order.total-rr.data.return.amount)/100);
+assert.equal(rh.data.data.return.reason,'Damaged');assert.equal(rh.data.data.return.processed_by,owner.email);assert.equal(rh.data.data.return.items[0].quantity,1);
+const ri=hooks.find(h=>h.data.event==='inventory.updated');assert.ok(ri,'stock change pushed');assert.equal(ri.data.data.reason,'return');assert.equal(ri.data.data.variants[0].stock,sql.prepare("SELECT stock FROM variants WHERE id='p2-M'").get().stock);
+let ar=await api('/returns',apiKey);assert.equal(ar.status,200);assert.equal(ar.data.data.length,1);assert.equal(ar.data.data[0].order_id,rid);assert.equal(ar.data.data[0].refund_amount,rr.data.return.amount/100);
+assert.equal((await api('/returns/'+rr.data.return.id,apiKey)).data.data.id,rr.data.return.id);assert.equal((await api('/returns?order_id=nope',apiKey)).data.data.length,0);
+ar=await api('/orders/'+rid,apiKey);assert.equal(ar.data.data.items[0].returned_quantity,1);
+// A connection saved before 'order.returned' existed still hears about returns as order.updated
+const evs=JSON.parse(sql.prepare('SELECT data FROM records WHERE id=?').get(lv.id).data).events;
+assert.equal((await post('integrationUpdate',{id:lv.id,data:{events:evs.filter(e=>e!=='order.returned')}})).status,200);hooks.length=0;
+rr=await post('orderReturn',{id:rid,requestId:crypto.randomUUID(),reason:'Wrong size',items:{'p2-M':1}});assert.equal(rr.status,200);await settle();
+assert.ok(!hooks.some(h=>h.data.event==='order.returned'));const ou=hooks.find(h=>h.data.event==='order.updated');assert.ok(ou,'falls back to order.updated');assert.equal(ou.data.data.status,'Returned');
+assert.equal((await post('integrationUpdate',{id:lv.id,data:{events:evs}})).status,200);}
+
 // Scopes, pausing and only subscribed events
 r=await post('integrationUpdate',{id:lv.id,data:{scopes:['products:read'],events:['order.created']}});assert.equal(r.status,200);assert.equal(r.data.integration.hasHeaderValue,true,'header value kept on edit');
 assert.equal((await api('/orders',apiKey)).status,403,'scope removed');assert.equal((await api('/products',apiKey)).status,200);
@@ -118,4 +137,4 @@ r=await post('integrationRotate',{id:lv.id,what:'secret'});assert.notEqual(r.dat
 assert.equal((await post('integrationDelete',{id:lv.id})).status,200);assert.equal((await api('/ping',newKey)).status,401,'disconnected key refused');
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM records WHERE kind='webhookDelivery' AND owner=?").get(lv.id).n,0,'delivery log removed');
 
-console.log('PASS: platform connections (Leadvyne) with owner/admin-only setup, hashed one-time API keys, read-only orders/products/inventory API with scopes, incremental updated_since sync, paging, pause/rotate/disconnect, signed webhooks with custom header for order/product/stock changes, retries, delivery log, URL validation and secret hygiene.');
+console.log('PASS: platform connections (Leadvyne) with owner/admin-only setup, hashed one-time API keys, read-only orders/products/inventory API with scopes, incremental updated_since sync, paging, pause/rotate/disconnect, signed webhooks with custom header for order/product/stock/return changes, returns API, retries, delivery log, URL validation and secret hygiene.');

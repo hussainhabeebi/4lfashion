@@ -1,7 +1,8 @@
 "use client";
 import {useMemo, useState} from 'react';
-import {ArrowLeft, Ban, CheckCircle2, Clock, Copy, FlaskConical, Mail, MessageCircle, Package, Phone, Printer, Send, StickyNote, Trash2, Truck, Undo2} from 'lucide-react';
-import {activeQty, customerMessage, FULFILMENT_FLOW, fulfilmentState, itemCount, NOTIFY_EVENTS, paymentState, staffCanCancel, statusEvent, timelineOf, whatsappNumber, type NotifyEvent, type Order} from '../lib/orders';
+import {ArrowLeft, Ban, CheckCircle2, Clock, Copy, FlaskConical, Mail, MessageCircle, Package, Phone, Printer, RotateCcw, Send, StickyNote, Trash2, Truck, Undo2} from 'lucide-react';
+import {activeQty, canReturn, customerMessage, FULFILMENT_FLOW, fulfilmentState, isReturnStatus, itemCount, keptQty, lineRefund, netTotal, NOTIFY_EVENTS, paymentState, RETURN_REASONS, staffCanCancel, statusEvent, timelineOf, whatsappNumber, type NotifyEvent, type Order} from '../lib/orders';
+import {uuid} from '../lib/offline';
 import {invoiceHtml, packingHtml, printHtml} from './order-docs';
 
 const qar = (fils: number) => 'QAR ' + (fils / 100).toLocaleString('en-QA', {maximumFractionDigits: 2});
@@ -9,7 +10,9 @@ const when = (iso?: string) => new Date(iso || Date.now()).toLocaleString('en-GB
 type Run = (action: string, data: Record<string, unknown>) => Promise<{order?: Order; notifications?: {channel: string; ok: boolean; skipped?: boolean; error?: string}[]} | undefined>;
 type Props = {orders: Order[]; products: {id: string; code?: string}[]; variants: {id: string; product: string}[]; settings: Record<string, unknown>;
   notifyConfig?: {email: boolean; whatsapp: boolean; whatsappTemplate?: boolean}; run: Run; busy: boolean; notify: (m: string) => void; query: string;
-  selected: Order | null; onSelect: (o: Order | null) => void};
+  selected: Order | null; onSelect: (o: Order | null) => void;
+  /** Owners and administrators may process returns; managers may not. */
+  canProcessReturns?: boolean};
 
 // Test orders only appear under the "Test orders" tab, so they never mix with real ones.
 const real = (f: (o: Order) => boolean) => (o: Order) => !o.test && f(o);
@@ -20,6 +23,7 @@ const TABS: {key: string; label: string; test: (o: Order) => boolean}[] = [
   {key: 'shipped', label: 'Shipped', test: real(o => o.status === 'Shipped')},
   {key: 'done', label: 'Delivered & completed', test: real(o => ['Delivered', 'Completed'].includes(o.status))},
   {key: 'refund', label: 'Refund due', test: real(o => !!o.refundDue)},
+  {key: 'returned', label: 'Returned', test: real(o => isReturnStatus(o.status))},
   {key: 'cancelled', label: 'Cancelled', test: real(o => o.status === 'Cancelled')},
   {key: 'test', label: 'Test orders', test: o => !!o.test},
 ];
@@ -56,13 +60,20 @@ export default function OrdersPage(props: Props) {
       <tbody>{list.map(o => { const pay = paymentState(o), ful = fulfilmentState(o); return <tr key={o.id} onClick={() => onSelect(o)} className="clickable">
         <td><b>{o.id}</b>{o.test && <span className="badge test">Test</span>}</td><td>{when(o.created)}</td><td>{o.name}<small className="block muted">{o.phone || o.email}</small></td><td>{o.source || 'Online'}</td>
         <td><span className={'badge ' + pay.tone}>{pay.label}</span></td><td><span className={'badge ' + ful.tone}>{o.syncStatus || ful.label}</span></td>
-        <td>{itemCount(o)}</td><td className="num">{qar(o.total)}</td></tr>; })}</tbody></table>
+        <td>{itemCount(o)}</td><td className="num">{qar(netTotal(o))}{o.returnedAmount ? <small className="block muted">of {qar(o.total)}</small> : null}</td></tr>; })}</tbody></table>
       {!list.length && <p className="empty">{orders.length ? 'No orders match this view.' : 'No orders yet.'}</p>}</div>
   </section>;
 }
 
-function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig, products, variants, orders}: Props & {order: Order; back: () => void}) {
+function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig, products, variants, orders, canProcessReturns}: Props & {order: Order; back: () => void}) {
   const [cancelMode, setCancelMode] = useState<null | 'items' | 'all'>(null);
+  // Return form. The request ID is kept until the return is saved, so a retry after a network error
+  // cannot create a second return.
+  const [returning, setReturning] = useState(false), [rQty, setRQty] = useState<Record<string, number>>({});
+  const [rReason, setRReason] = useState(''), [rNote, setRNote] = useState(''), [rRequest, setRRequest] = useState('');
+  const openReturn = () => { setReturning(true); setRQty({}); setRReason(''); setRNote(''); setRRequest(uuid()); setCancelMode(null); };
+  const refundFor = (variant: string, n: number) => { const l = o.items.find(x => x.variant === variant); if (!l || !n) return 0; const done = l.returnedQty || 0; return lineRefund(o, l, done + n) - lineRefund(o, l, done); };
+  const rUnits = Object.values(rQty).reduce((a, b) => a + b, 0), rAmount = Object.entries(rQty).reduce((a, [v, n]) => a + refundFor(v, n), 0);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState(''), [tellCustomer, setTellCustomer] = useState(true);
   const [carrier, setCarrier] = useState(o.carrier || ''), [tracking, setTracking] = useState(o.tracking || '');
@@ -96,6 +107,7 @@ function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig,
         <button className="outline" onClick={() => doc('invoice')}><Printer size={15}/> Invoice</button>
         {o.source !== 'POS' && <button className="outline" onClick={() => doc('packing')}><Printer size={15}/> Packing list</button>}
         {staffCanCancel(o) && <button className="outline danger" onClick={() => { setCancelMode('all'); setReason(''); }}><Ban size={15}/> Cancel order</button>}
+        {canProcessReturns && canReturn(o) && !returning && <button className="outline" onClick={openReturn}><RotateCcw size={15}/> Return Items</button>}
         <button className="outline" disabled={busy} onClick={() => act('orderTest', {test: !o.test}, () => notify(o.test ? 'Test flag removed' : 'Marked as test order'))}><FlaskConical size={15}/> {o.test ? 'Not a test order' : 'Mark as test order'}</button>
         {o.test && <button className="outline danger" disabled={busy} onClick={async () => {
           if (!window.confirm(`Delete test order ${o.id}?${o.status !== 'Cancelled' && itemCount(o) ? ` ${itemCount(o)} item(s) go back into stock.` : ''} This cannot be undone.`)) return;
@@ -112,6 +124,25 @@ function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig,
       <div className="row-actions"><button className="primary danger-fill" disabled={busy} onClick={() => act('orderCancel', {reason, notify: tellCustomer}, () => setCancelMode(null))}>Cancel order</button><button className="text-link" onClick={() => setCancelMode(null)}>Keep order</button></div>
     </section>}
 
+    {returning && <section className="panel cancel-box return-box">
+      <div className="between"><h3>Return items</h3><button className="text-link" onClick={() => setReturning(false)}>Close</button></div>
+      <p className="muted">Returned items go back into stock (same size and colour) and the refund is taken off this order&apos;s sale.{o.paid ? ' The order is paid, so the refund is also added to Refund due.' : ''}</p>
+      <div className="return-lines">{o.items.filter(l => keptQty(l) > 0).map(l => { const max = keptQty(l), n = rQty[l.variant] || 0; return <div className="return-line" key={l.variant}>
+        {l.image ? <img src={l.image} alt=""/> : <span className="thumb"/>}
+        <div><b>{l.name}</b><small className="block muted">{[l.colour, l.size].filter(Boolean).join(' / ')} · {max} can be returned{l.returnedQty ? ` (${l.returnedQty} already returned)` : ''}</small></div>
+        <label className="qty-pick">Return<select aria-label={'Quantity to return of ' + l.name} value={n} onChange={e => setRQty({...rQty, [l.variant]: Number(e.target.value)})}>{Array.from({length: max + 1}, (_, i) => <option key={i} value={i}>{i}</option>)}</select></label>
+        <b className="num">{n ? '−' + qar(refundFor(l.variant, n)) : ''}</b>
+      </div>; })}</div>
+      <div className="form-grid">
+        <label>Reason<select required value={rReason} onChange={e => setRReason(e.target.value)}><option value="">Choose a reason…</option>{RETURN_REASONS.map(r => <option key={r}>{r}</option>)}</select></label>
+        <label>Note (optional, staff only)<input value={rNote} maxLength={500} onChange={e => setRNote(e.target.value)} placeholder="e.g. Exchanged for size L in store"/></label>
+      </div>
+      <div className="return-summary"><span>{rUnits} item(s) · refund (price paid after discount)</span><b>{qar(rAmount)}</b></div>
+      <div className="row-actions"><button className="primary" disabled={busy || !rUnits || !rReason}
+        onClick={() => act('orderReturn', {requestId: rRequest, items: rQty, reason: rReason, note: rNote}, () => { setReturning(false); notify(`Return saved · ${rUnits} item(s) back in stock · ${qar(rAmount)} taken off the sale`); })}>
+        <RotateCcw size={15}/> Save return</button><button className="text-link" onClick={() => setReturning(false)}>Cancel</button></div>
+    </section>}
+
     <div className="order-grid">
       <div className="order-main">
         <section className="panel">
@@ -120,7 +151,8 @@ function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig,
           {o.items.map(l => { const left = activeQty(l); return <div className={'order-line' + (left ? '' : ' gone')} key={l.variant}>
             {l.image ? <img src={l.image} alt=""/> : <span className="thumb"/>}
             <div><b>{l.name}</b><small className="block muted">{[l.colour, l.size].filter(Boolean).join(' / ')}{(l.code || codes[l.variant]) ? ' · SKU ' + (l.code || codes[l.variant]) : ''}</small>
-              {l.cancelledQty ? <small className="block cancelled-note">{l.cancelledQty} cancelled</small> : null}</div>
+              {l.cancelledQty ? <small className="block cancelled-note">{l.cancelledQty} cancelled</small> : null}
+              {l.returnedQty ? <small className="block cancelled-note">{l.returnedQty} returned</small> : null}</div>
             {cancelMode === 'items' && left > 0
               ? <label className="qty-pick">Cancel<select value={qty[l.variant] || 0} onChange={e => setQty({...qty, [l.variant]: Number(e.target.value)})}>{Array.from({length: left + 1}, (_, i) => <option key={i} value={i}>{i}</option>)}</select></label>
               : <span className="muted">{qar(l.price)} × {left}</span>}
@@ -135,7 +167,7 @@ function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig,
           </div>}
         </section>
 
-        {!cancelled && o.source !== 'POS' && <section className="panel">
+        {!cancelled && o.source !== 'POS' && !isReturnStatus(o.status) && <section className="panel">
           <h3>Fulfilment</h3>
           <ol className="stepper">{FULFILMENT_FLOW.map((s, i) => <li key={s} className={i < step ? 'done' : i === step ? 'now' : ''}><span>{i < step ? '✓' : i + 1}</span>{s}</li>)}</ol>
           {['Packing', 'Shipped'].includes(o.status) && <div className="form-grid">
@@ -159,6 +191,7 @@ function OrderDetail({order: o, back, run, busy, notify, settings, notifyConfig,
             {o.giftWrap && !cancelled && <div><span>Gift wrapping</span><span>{qar(1000)}</span></div>}
             <div className="total"><span>Total</span><span>{qar(o.total)}</span></div>
             {o.originalTotal !== undefined && o.originalTotal !== o.total && <div className="muted"><span>Original total</span><span>{qar(o.originalTotal)}</span></div>}
+            {o.returnedAmount ? <><div className="refund"><span>Returned items</span><span>−{qar(o.returnedAmount)}</span></div><div className="total"><span>Net sale</span><span>{qar(netTotal(o))}</span></div></> : null}
             {o.refunded ? <div className="muted"><span>Refunded</span><span>{qar(o.refunded)}</span></div> : null}
             {o.refundDue ? <div className="refund"><span>Refund due</span><span>{qar(o.refundDue)}</span></div> : null}
           </div>

@@ -36,18 +36,18 @@ function shipTo(o: Order) {
 export function invoiceHtml(o: Order, cfg: Store, codes: Record<string, string> = {}) {
   const rows = o.items.map(l => {
     const left = activeQty(l), code = l.code || codes[l.variant] || '';
-    const live = left > 0 ? `<tr><td>${esc(code)}</td><td>${esc(l.name)}<br><span class="muted">${esc([l.colour, l.size].filter(Boolean).join(' / '))}</span></td><td class="c">${left}</td><td class="r">${qar(l.price)}</td><td class="r">${qar(l.price * left)}</td></tr>` : '';
+    const live = left > 0 ? `<tr><td>${esc(code)}</td><td>${esc(l.name)}<br><span class="muted">${esc([l.colour, l.size].filter(Boolean).join(' / '))}${l.returnedQty ? ` · ${l.returnedQty} returned` : ''}</span></td><td class="c">${left}</td><td class="r">${qar(l.price)}</td><td class="r">${qar(l.price * left)}</td></tr>` : '';
     const gone = l.cancelledQty ? `<tr class="struck"><td>${esc(code)}</td><td>${esc(l.name)} (cancelled)</td><td class="c">${l.cancelledQty}</td><td class="r">${qar(l.price)}</td><td class="r">${qar(l.price * l.cancelledQty)}</td></tr>` : '';
     return live + gone;
   }).join('');
   const pay = paymentState(o);
   return shell('Invoice ' + o.id, `<div class="top">${storeBlock(cfg)}<div class="r"><h1>Invoice</h1><div><b>${esc(o.id)}</b></div><div class="muted">${date(o.created)}</div>
-<div style="margin-top:8px"><span class="badge">${esc(o.status === 'Cancelled' ? 'Cancelled' : pay.label)}</span></div></div></div>
+<div style="margin-top:8px"><span class="badge">${esc(o.status === 'Cancelled' || o.status === 'Returned' ? o.status : pay.label)}</span></div></div></div>
 <div class="cols"><div><h2>Bill to</h2><b>${esc(o.name)}</b><br>${esc(o.email)}<br>${esc(o.phone || '')}</div>${o.source === 'POS' ? '<div><h2>Sale</h2>In-store purchase</div>' : shipTo(o)}<div><h2>Payment</h2>${esc(o.payment || '')}<br>${esc(pay.label)}</div></div>
 <table><thead><tr><th>SKU</th><th>Item</th><th class="c">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="totals"><div><span>Subtotal</span><span>${qar(o.subtotal)}</span></div>${o.discount ? `<div><span>Discount</span><span>−${qar(o.discount)}</span></div>` : ''}
 <div><span>Delivery</span><span>${qar(o.shipping)}</span></div>${o.giftWrap && o.status !== 'Cancelled' ? `<div><span>Gift wrapping</span><span>${qar(1000)}</span></div>` : ''}
-<div class="grand"><span>Total</span><span>${qar(o.total)}</span></div>${o.refunded ? `<div><span>Refunded</span><span>${qar(o.refunded)}</span></div>` : ''}${o.refundDue ? `<div><span>Refund due</span><span>${qar(o.refundDue)}</span></div>` : ''}</div>
+<div class="grand"><span>Total</span><span>${qar(o.total)}</span></div>${o.returnedAmount ? `<div><span>Returned items</span><span>−${qar(o.returnedAmount)}</span></div><div class="grand"><span>Net total</span><span>${qar(o.total - o.returnedAmount)}</span></div>` : ''}${o.refunded ? `<div><span>Refunded</span><span>${qar(o.refunded)}</span></div>` : ''}${o.refundDue ? `<div><span>Refund due</span><span>${qar(o.refundDue)}</span></div>` : ''}</div>
 <p class="muted" style="margin-top:32px">Thank you for shopping with ${esc(get(cfg, 'name') || '4L Fashion')}. Prices in Qatari riyals.</p>`);
 }
 

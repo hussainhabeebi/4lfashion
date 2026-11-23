@@ -46,7 +46,7 @@ function OrderView({o, cfg, api, toast, onUpdate, back}: {o: Order; cfg: Record<
     <section className="my-order-items">
       {o.items.map(l => { const left = activeQty(l); return <div key={l.variant} className={'order-line' + (left ? '' : ' gone')}>
         {l.image ? <img src={l.image} alt=""/> : <span className="thumb"/>}
-        <div><b>{l.name}</b><small className="block muted">{[l.colour, l.size].filter(Boolean).join(' / ')} · Qty {left}</small>{l.cancelledQty ? <small className="block cancelled-note">{l.cancelledQty} cancelled</small> : null}</div>
+        <div><b>{l.name}</b><small className="block muted">{[l.colour, l.size].filter(Boolean).join(' / ')} · Qty {left}</small>{l.cancelledQty ? <small className="block cancelled-note">{l.cancelledQty} cancelled</small> : null}{l.returnedQty ? <small className="block cancelled-note">{l.returnedQty} returned</small> : null}</div>
         {mode === 'items' && left > 0 ? <label className="qty-pick">Cancel<select value={qty[l.variant] || 0} onChange={e => setQty({...qty, [l.variant]: Number(e.target.value)})}>{Array.from({length: left + 1}, (_, i) => <option key={i} value={i}>{i}</option>)}</select></label>
           : <b>{qar(l.price * left)}</b>}
       </div>; })}
