@@ -22,6 +22,7 @@ export const WEBHOOK_EVENTS = [
   {key: 'order.created', label: 'New order (online or POS)'},
   {key: 'order.updated', label: 'Order updated (status, payment, tracking, refund)'},
   {key: 'order.cancelled', label: 'Order or items cancelled'},
+  {key: 'order.returned', label: 'Items returned after delivery (stock back, sale reduced)'},
   {key: 'order.deleted', label: 'Test order deleted'},
   {key: 'product.created', label: 'Product added'},
   {key: 'product.updated', label: 'Product edited'},
@@ -98,9 +99,10 @@ export function orderUpdatedAt(o: any) {
 }
 export function orderPayload(o: any, productOf: Record<string, string> = {}) {
   const items = (o.items || []).map((l: any) => {
-    const cancelled = l.cancelledQty || 0, qty = Math.max(0, l.qty - cancelled);
+    const cancelled = l.cancelledQty || 0, qty = Math.max(0, l.qty - cancelled), returned = l.returnedQty || 0;
     return {variant_id: l.variant, product_id: productOf[l.variant] || null, sku: l.code || '', name: l.name, size: l.size || '', colour: l.colour || '',
-      quantity: l.qty, cancelled_quantity: cancelled, active_quantity: qty, unit_price: money(l.price), line_total: money(l.price * qty), image: l.image || ''};
+      quantity: l.qty, cancelled_quantity: cancelled, active_quantity: qty, returned_quantity: returned, kept_quantity: Math.max(0, qty - returned),
+      unit_price: money(l.price), line_total: money(l.price * qty), image: l.image || ''};
   });
   return {
     id: o.id, number: o.id, status: o.status, source: o.source || 'Online', test: !!o.test,
@@ -109,13 +111,20 @@ export function orderPayload(o: any, productOf: Record<string, string> = {}) {
     shipping_address: {text: o.address || '', ...(o.addressDetails || {})}, delivery_slot: o.slot || '',
     payment: {method: o.payment || '', paid: !!o.paid}, currency: o.currency || 'QAR',
     subtotal: money(o.subtotal), discount: money(o.discount), shipping: money(o.shipping), gift_wrap: !!o.giftWrap,
-    total: money(o.total), refund_due: money(o.refundDue), refunded: money(o.refunded), cancel_reason: o.cancelReason || '',
+    total: money(o.total), returned_amount: money(o.returnedAmount), net_total: money((o.total || 0) - (o.returnedAmount || 0)),
+    refund_due: money(o.refundDue), refunded: money(o.refunded), cancel_reason: o.cancelReason || '',
     gift_message: o.giftMessage || '', measurements: o.measurements || '',
     fulfilment: {carrier: o.carrier || '', tracking: o.tracking || ''},
     item_count: items.reduce((n: number, l: any) => n + l.active_quantity, 0), items,
     // Customer-visible history only; staff notes stay private.
     timeline: (o.timeline || []).filter((e: any) => !e.internal).map((e: any) => ({at: e.at, type: e.type, message: e.message})),
   };
+}
+export function returnPayload(r: any) {
+  if (!r) return null;
+  return {id: r.id, order_id: r.orderId, created_at: r.created || '', reason: r.reason || '', note: r.note || '', processed_by: r.processedBy || '',
+    quantity: r.qty || 0, refund_amount: money(r.amount), refund_due_added: !!r.refundDueAdded,
+    items: (r.items || []).map((l: any) => ({variant_id: l.variant, sku: l.code || '', name: l.name, size: l.size || '', colour: l.colour || '', quantity: l.qty, unit_price: money(l.unitPrice), refund_amount: money(l.amount)}))};
 }
 export function productPayload(p: any, vs: any[], appUrl = '') {
   const variants = vs.filter(v => v.product === p.id).map(v => ({id: v.id, size: v.size, colour: v.colour, stock: v.stock, price: money(v.price), barcode: v.barcode}));
@@ -191,6 +200,8 @@ export const API_INDEX = {
     'GET /api/v1/ping': 'Check the key and see the connection name and scopes.',
     'GET /api/v1/orders': 'List orders, oldest change first. Query: updated_since, created_since (ISO date/time), status, source (Online|POS), include_test, limit (1-100), page.',
     'GET /api/v1/orders/{id}': 'One order with items, customer, payment and fulfilment.',
+    'GET /api/v1/returns': 'Returns processed after delivery (items, quantities, refund amounts, reason, processed by), oldest first. Query: created_since, order_id, limit, page. Needs orders:read.',
+    'GET /api/v1/returns/{id}': 'One return.',
     'GET /api/v1/products': 'List products with variants and stock. Query: updated_since is not supported; use the inventory.updated webhook. Query: published, limit, page.',
     'GET /api/v1/products/{id}': 'One product with variants and stock.',
     'GET /api/v1/inventory': 'Every size/colour variant with its stock level. Query: limit, page.',
@@ -235,6 +246,23 @@ export async function handleApiRequest(db: D1Like | undefined, req: Request, app
       .map((o: any) => orderPayload(o, index))
       .filter((o: any) => (!updatedSince || o.updated_at > updatedSince) && (!createdSince || o.created_at >= createdSince))
       .sort((a: any, b: any) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id));
+    return apiJson(paginate(all, paging(url)));
+  }
+
+  if (resource === 'returns') {
+    if (!can('orders:read')) return apiError(403, 'missing_scope', 'This key cannot read returns (needs orders:read).');
+    if (id) {
+      const r: any = await db.prepare("SELECT * FROM records WHERE id=? AND kind='orderReturn'").bind(id).first();
+      if (!r) return apiError(404, 'not_found', 'Return not found.');
+      return apiJson({data: returnPayload({...JSON.parse(r.data), id: r.id, created: r.created})});
+    }
+    const createdSince = since(url, 'created_since');
+    if (createdSince === null) return apiError(400, 'invalid_date', 'created_since must be an ISO date, e.g. 2026-11-01T00:00:00Z.');
+    const orderId = url.searchParams.get('order_id');
+    const all = (await allRows(db, 'orderReturn'))
+      .filter((r: any) => (!orderId || r.orderId === orderId) && (!createdSince || r.created >= createdSince))
+      .sort((a: any, b: any) => String(a.created).localeCompare(String(b.created)) || String(a.id).localeCompare(String(b.id)))
+      .map(returnPayload);
     return apiJson(paginate(all, paging(url)));
   }
 
@@ -320,15 +348,17 @@ export async function emitForAction(db: D1Like | undefined, action: string, body
       const r = await db.prepare('SELECT * FROM variants WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).all();
       return r.results.map((v: any) => ({variant_id: v.id, product_id: v.product, size: v.size, colour: v.colour, stock: v.stock}));
     };
-    const orderEvent = async (e: WebhookEvent, id: string, stockMoved: boolean) => {
+    const orderEvent = async (e: WebhookEvent, id: string, stockMoved: boolean, reason?: string, extra?: Record<string, unknown>) => {
       const o = await getOrder(id); if (!o) return;
       const index = await productIndex(db);
-      await send(e, async () => orderPayload(o, index));
-      if (stockMoved) await send('inventory.updated', async () => ({reason: e === 'order.created' ? 'sale' : 'restock', order_id: id, variants: await variantsFor([...new Set<string>((o.items || []).map((l: any) => l.variant))])}));
+      await send(e, async () => ({...orderPayload(o, index), ...(extra || {})}));
+      if (stockMoved) await send('inventory.updated', async () => ({reason: reason || (e === 'order.created' ? 'sale' : 'restock'), order_id: id, variants: await variantsFor([...new Set<string>((o.items || []).map((l: any) => l.variant))])}));
     };
     const orderId = String(body?.id || result?.order?.id || result?.id || '');
     if (action === 'checkout' || action === 'pos') { if (result?.id && !result?.duplicate) await orderEvent('order.created', result.id, true); }
     else if (action === 'orderCancel') await orderEvent('order.cancelled', orderId, true);
+    // Returns: connections created before 'order.returned' existed still get the change as 'order.updated'.
+    else if (action === 'orderReturn') { if (!result?.duplicate) await orderEvent(subscribed.has('order.returned') ? 'order.returned' : 'order.updated', orderId, true, 'return', {return: returnPayload(result?.return)}); }
     else if (action === 'orderStatus') await orderEvent(body?.status === 'Cancelled' ? 'order.cancelled' : 'order.updated', orderId, body?.status === 'Cancelled');
     else if (action === 'orderRefund' || action === 'orderTest') await orderEvent('order.updated', orderId, false);
     else if (action === 'orderDelete') { await send('order.deleted', async () => ({id: orderId})); }

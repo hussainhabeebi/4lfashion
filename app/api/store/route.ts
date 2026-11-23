@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { waitUntil } from 'cloudflare:workers';
 import {getCurrentUser} from '../../auth';
 import {products,initialSettings,SIZES,RETIRED_SIZES,withCurrentPolicies} from '../../../lib/catalog';
-import {applyCancellation,addEvent,customerCanCancel,staffCanCancel,statusEvent,timelineOf,ORDER_STATUSES,NOTIFY_EVENTS} from '../../../lib/orders';
+import {applyCancellation,applyReturn,addEvent,customerCanCancel,staffCanCancel,statusEvent,timelineOf,isReturnStatus,ORDER_STATUSES,NOTIFY_EVENTS,RETURN_REASONS} from '../../../lib/orders';
 import {notifyCustomer,notifyStore,notifyConfig,sendEmail,sendWhatsApp} from '../../../lib/notify';
 import {readFitIssues,measureGarmentPhoto,planOccasion} from '../../../lib/ai-features';
 import {addSignals,type FitProfile} from '../../../lib/fit-ai';
@@ -63,12 +63,12 @@ if(action==='group'){const g=await getGroup(url.searchParams.get('code')||'');if
 if(action==='myGroups'){const u=await getCurrentUser();if(!u)return json({groups:[]});return json({groups:await Promise.all((await rows('group')).filter((g:any)=>g.owner===u.userId).map(async(g:any)=>({code:g.code,name:g.name,event:g.event,date:g.date,status:g.status,members:(await groupMembers(g.id)).length})))});}
 if(action==='fitProfile'){const u=await getCurrentUser();if(!u)return json({signals:[]});return json(await fitProfileOf(u.userId));}
 if(action==='track'){const id=url.searchParams.get('id'),email=url.searchParams.get('email');let o=(await rows('order')).find((x:any)=>x.id===id&&x.email.toLowerCase()===email?.toLowerCase());return o?json({id:o.id,status:o.status,created:o.created,tracking:o.tracking||'',carrier:o.carrier||''}):json({error:'Order not found. Check your reference and email.'},404);}
-if(action==='admin'){if(!await admin())return json({error:'Administrator access required'},403);const kinds=['product','order','return','customer','expense','staff','activity','coupon','review','subscriber','stockMovement','journal','group','communityEvent'];const all=await Promise.all(kinds.map(rows));const gi=kinds.indexOf('group');all[gi]=await Promise.all(all[gi].map(async(g:any)=>({...g,members:await groupMembers(g.id)})));
+if(action==='admin'){if(!await admin())return json({error:'Administrator access required'},403);const kinds=['product','order','return','orderReturn','customer','expense','staff','activity','coupon','review','subscriber','stockMovement','journal','group','communityEvent'];const all=await Promise.all(kinds.map(rows));const gi=kinds.indexOf('group');all[gi]=await Promise.all(all[gi].map(async(g:any)=>({...g,members:await groupMembers(g.id)})));
 return json({...Object.fromEntries(kinds.map((k,i)=>[k,all[i]])),settings:await settings(),notifyConfig:notifyConfig(env as any),integration:await Promise.all((await listIntegrations(db())).map(async(x:any)=>publicIntegration(x,await recentDeliveries(db(),x.id)))),googleUsers:(await db().prepare('SELECT id,email,name FROM auth_users ORDER BY name').all()).results,variants:(await db().prepare('SELECT * FROM variants').all()).results});}
 return json({error:'Unknown action'},400);
 }catch(e:any){return json({error:e.message},500)}}
 // Platform webhooks (Leadvyne etc.): after a successful change, push the matching events in the background.
-const EMITTING=['checkout','pos','orderCancel','orderStatus','orderRefund','orderTest','orderDelete','save','deleteProduct','stock'];
+const EMITTING=['checkout','pos','orderCancel','orderReturn','orderStatus','orderRefund','orderTest','orderDelete','save','deleteProduct','stock'];
 const later=(p:Promise<unknown>)=>{try{waitUntil(p)}catch{p.catch(()=>{})}};
 export async function POST(req:Request){const copy=req.clone();const res=await handlePost(req);
 if(res.ok){try{const body:any=await copy.json();if(EMITTING.includes(body?.action)){const result=await res.clone().json();later(emitForAction(env.DB as any,body.action,body,result,{appUrl:(env as any).APP_URL}))}}catch{}}
@@ -207,7 +207,8 @@ if(body.kind==='product'&&(!body.data.name||!Number.isFinite(Number(body.data.pr
 if(action==='stock'){if(!Number.isInteger(body.delta)||body.delta===0)return json({error:'Enter a whole-number stock adjustment'},400);if(!/^[a-f0-9-]{36}$/i.test(body.operationId||''))return json({error:'Operation ID required'},400);const receipt='sync-'+body.operationId;const found=await db().prepare('SELECT id FROM records WHERE id=?').bind(receipt).first();if(found)return json({ok:true,duplicate:true});const v=await db().prepare('SELECT id FROM variants WHERE id=?').bind(body.id).first();if(!v)return json({error:'Variant not found'},404);try{await db().batch([db().prepare('UPDATE variants SET stock=stock+? WHERE id=?').bind(body.delta,body.id),db().prepare('INSERT INTO records(id,kind,data,owner,created) VALUES(?,?,?,?,?)').bind(receipt,'syncReceipt',JSON.stringify({action:'stock'}),null,new Date().toISOString()),db().prepare('INSERT INTO records(id,kind,data,owner,created) VALUES(?,?,?,?,?)').bind(body.operationId,'stockMovement',JSON.stringify({variant:body.id,delta:body.delta,reason:body.reason||'Manual adjustment'}),null,new Date().toISOString())]);}catch(e){const done=await db().prepare('SELECT id FROM records WHERE id=?').bind(receipt).first();if(!done)throw e;}await audit('Stock adjustment '+body.id);return json({ok:true});}
 if(action==='orderStatus'){const o=await getOrder(body.id)
 if(!o)return json({error:'Order missing'},404)
-if(!ORDER_STATUSES.includes(body.status))return json({error:'Invalid status'},400)
+if(isReturnStatus(o.status)&&body.status!==o.status)return json({error:'This order has returns. Its status is set by the returns.'},400)
+if(!ORDER_STATUSES.includes(body.status)&&!(isReturnStatus(body.status)&&body.status===o.status))return json({error:'Invalid status'},400)
 if(o.status==='Cancelled'&&body.status!=='Cancelled')return json({error:'Cancelled orders cannot be reopened'},400)
 const u=await getCurrentUser(),by=u?.email||'Staff'
 if(body.status==='Cancelled'){if(o.status==='Cancelled')return json({ok:true,order:o})
@@ -246,6 +247,41 @@ if(!o.test)return json({error:'Only test orders can be deleted. Mark it as a tes
 const restock=o.status==='Cancelled'?[]:(o.items||[]).map((l:any)=>({variant:l.variant,qty:Math.max(0,l.qty-(l.cancelledQty||0))})).filter((x:any)=>x.qty>0)
 await db().batch([...restock.map((x:any)=>db().prepare('UPDATE variants SET stock=stock+? WHERE id=?').bind(x.qty,x.variant)),db().prepare('DELETE FROM order_lines WHERE order_id=?').bind(o.id),db().prepare("DELETE FROM records WHERE id=? AND kind='order'").bind(o.id)])
 await audit('Test order '+o.id+' deleted'+(restock.length?' · stock returned':''));return json({ok:true,restocked:restock.reduce((n:number,x:any)=>n+x.qty,0)})
+}
+if(action==='orderReturn'){
+// Staff-processed return after delivery: restock the exact variants, record the return and reduce the
+// order's net sale in ONE batch. Every statement is guarded by the order version, so a concurrent change
+// (or a duplicate submit) writes nothing. Owner/admin only.
+const u=await getCurrentUser();if(!u)return json({error:'Please sign in'},401)
+const role=(await rows('staff')).find((s:any)=>String(s.email||'').toLowerCase()===u.email.toLowerCase())?.role
+if(!['owner','admin'].includes(role))return json({error:'Only owners and administrators can process returns'},403)
+if(!/^[a-f0-9-]{36}$/i.test(String(body.requestId||'')))return json({error:'A return request ID is required'},400)
+const returnId='ret-'+String(body.requestId).toLowerCase()
+const existing:any=await db().prepare("SELECT * FROM records WHERE id=? AND kind='orderReturn'").bind(returnId).first()
+if(existing){const d=JSON.parse(existing.data);return d.orderId===String(body.id)?json({ok:true,duplicate:true,order:await getOrder(d.orderId),return:{...d,id:existing.id,created:existing.created}}):json({error:'Request already used'},409)}
+const o=await getOrder(body.id);if(!o)return json({error:'Order not found'},404)
+const reason=String(body.reason||'');if(!(RETURN_REASONS as readonly string[]).includes(reason))return json({error:'Choose a return reason'},400)
+const note=String(body.note||'').trim().slice(0,500)
+const res=applyReturn(o,body.items);if('error' in res)return json({error:res.error},400)
+for(const l of res.lines){if(!await db().prepare('SELECT id FROM variants WHERE id=?').bind(l.variant).first())return json({error:l.name+(l.size?' ('+l.size+')':'')+' no longer exists in the catalogue, so it cannot be restocked. Re-create the product size first.'},409)}
+const staff:any=(await rows('staff')).find((s:any)=>String(s.email||'').toLowerCase()===u.email.toLowerCase())
+const now=new Date().toISOString(),rec={orderId:o.id,customer:o.name,email:o.email,items:res.lines,qty:res.qty,amount:res.amount,reason,note,processedBy:u.email,processedByName:staff?.name||u.displayName||u.email,refundDueAdded:!!o.paid}
+const what=res.lines.map(l=>l.qty+' × '+l.name+(l.size?' ('+l.size+')':'')).join(', ')
+let next:any=addEvent({...res.order,returnIds:[...(o.returnIds||[]),returnId]},{type:'return',by:u.email,message:'Returned '+what+' · refund QAR '+(res.amount/100).toFixed(2)+' · '+reason+(o.paid?' · refund due':'')})
+if(note)next=addEvent(next,{type:'note',by:u.email,internal:true,message:'Return note: '+note})
+const v=Number(o.version||0),guard="EXISTS(SELECT 1 FROM records WHERE id=? AND kind='order' AND COALESCE(json_extract(data,'$.version'),0)=?)"
+const {id:_i,owner:_o,created:_c,...data}={...next,version:v+1}
+const stmts=res.lines.map(l=>db().prepare('UPDATE variants SET stock=stock+? WHERE id=? AND '+guard).bind(l.qty,l.variant,o.id,v))
+stmts.push(db().prepare('INSERT INTO records(id,kind,data,owner,created) SELECT ?,?,?,?,? WHERE '+guard).bind(returnId,'orderReturn',JSON.stringify(rec),null,now,o.id,v))
+stmts.push(db().prepare("UPDATE records SET data=? WHERE id=? AND kind='order' AND COALESCE(json_extract(data,'$.version'),0)=?").bind(JSON.stringify(data),o.id,v))
+await db().batch(stmts)
+// The return row is inserted only when the order version still matched, in the same transaction as the
+// restock and order update, so its presence (with our data) is the proof that everything was applied.
+const saved=await getOrder(o.id),mine:any=await db().prepare("SELECT data FROM records WHERE id=? AND kind='orderReturn'").bind(returnId).first()
+if(!mine)return json({error:'This order was just changed by someone else. Refresh and try again.'},409)
+if(mine.data!==JSON.stringify(rec))return json({ok:true,duplicate:true,order:saved,return:{...JSON.parse(mine.data),id:returnId}})
+await audit('Return '+returnId+' for order '+o.id+': '+what+' · QAR '+(res.amount/100).toFixed(2))
+return json({ok:true,order:saved,return:{...rec,id:returnId,created:now}})
 }
 if(action==='orderRefund'){const o=await getOrder(body.id);if(!o)return json({error:'Order missing'},404)
 if(!o.refundDue)return json({error:'No refund is due on this order'},400)

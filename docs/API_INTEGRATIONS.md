@@ -42,6 +42,8 @@ Money is QAR as decimal numbers (`249.5`). Limit: 240 requests per minute per ke
 | `GET /api/v1/products` | Products with variants and stock. Query: `published=true|false`, `limit`, `page`. |
 | `GET /api/v1/products/{id}` | One product. |
 | `GET /api/v1/inventory` | Stock per size/colour variant. Query: `limit`, `page`. |
+| `GET /api/v1/returns` | Returns processed after delivery, oldest first. Query: `created_since`, `order_id`, `limit`, `page`. Needs `orders:read`. |
+| `GET /api/v1/returns/{id}` | One return. |
 
 Lists return `{data, page, limit, total, has_more, next_page}`. Errors return `{error: {code, message}}`
 with 401 (bad key), 403 (paused or missing scope), 404, 405 or 429.
@@ -52,9 +54,15 @@ This also catches up anything a webhook missed.
 
 Order fields: `id`, `status`, `source`, `created_at`, `updated_at`, `customer {name, email, phone}`,
 `shipping_address`, `delivery_slot`, `payment {method, paid}`, `currency`, `subtotal`, `discount`, `shipping`,
-`total`, `refund_due`, `refunded`, `fulfilment {carrier, tracking}`, `items[] {variant_id, product_id, sku, name,
-size, colour, quantity, cancelled_quantity, active_quantity, unit_price, line_total, image}` and the customer-visible
+`total`, `returned_amount`, `net_total` (= total − returned_amount), `refund_due`, `refunded`, `fulfilment {carrier, tracking}`,
+`items[] {variant_id, product_id, sku, name, size, colour, quantity, cancelled_quantity, active_quantity, returned_quantity,
+kept_quantity, unit_price, line_total, image}` and the customer-visible
 `timeline`. Staff-only notes are never included. Test orders are excluded unless `include_test=true`.
+Orders with returns have status `Partially Returned` or `Returned`; `total` stays the original amount.
+
+Return fields: `id`, `order_id`, `created_at`, `reason` (Wrong size / Damaged / Not as expected / Other), `note`,
+`processed_by`, `quantity`, `refund_amount` (price paid after the order discount × quantity; delivery is not refunded),
+`refund_due_added`, `items[] {variant_id, sku, name, size, colour, quantity, unit_price, refund_amount}`.
 
 ## Webhooks (push)
 
@@ -68,10 +76,11 @@ size, colour, quantity, cancelled_quantity, active_quantity, unit_price, line_to
 | `order.created` | Order (online checkout or POS sale) |
 | `order.updated` | Order after a status, payment, tracking, refund or test-flag change |
 | `order.cancelled` | Order after a full or partial cancellation |
+| `order.returned` | Order after a return, plus `return` (the return record). Connections that do not subscribe to it receive the change as `order.updated`. |
 | `order.deleted` | `{id}` of a deleted test order |
 | `product.created` / `product.updated` | Product with variants and stock |
 | `product.deleted` | `{id}` |
-| `inventory.updated` | `{reason, variants[] {variant_id, product_id, size, colour, stock}}` after a sale, restock or manual adjustment |
+| `inventory.updated` | `{reason, variants[] {variant_id, product_id, size, colour, stock}}` after a sale, restock, return (`reason: "return"`) or manual adjustment |
 | `ping` | Test event from the **Test** button |
 
 Answer with any 2xx within 8 seconds. Network errors, 429 and 5xx are retried once; every attempt is listed
