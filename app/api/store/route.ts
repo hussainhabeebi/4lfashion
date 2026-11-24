@@ -9,6 +9,7 @@ import {addSignals,type FitProfile} from '../../../lib/fit-ai';
 import {qatarMonth,festivalsAround,FESTIVALS,sanitizeMembers,sanitizeTiers,groupTotals,groupCode,mergePicks,topPicks,festivalWant,monthWardrobe} from '../../../lib/qatar';
 import {listIntegrations,recentDeliveries,publicIntegration,cleanIntegrationInput,newApiKey,newSigningSecret,keyPrefix,sha256Hex,dispatchEvent,emitForAction} from '../../../lib/integrations';
 import {dressGuide,monthGuide,festivalKit,welcomeKit,themeMatch,styleSearch} from '../../../lib/qatar-ai';
+import {smartSearch,personalFeed,cleanSignals,writeProductCopy,knownOccasions,textHash} from '../../../lib/discovery-ai';
 export const dynamic='force-dynamic';
 const db=()=>{if(!env.DB)throw Error('Database unavailable');return env.DB};
 const json=(x:any,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
@@ -36,6 +37,16 @@ totals:groupTotals(lines,sanitizeTiers(cfg.groupTiers)),tiers:sanitizeTiers(cfg.
 async function fitProfileOf(userId:string):Promise<FitProfile>{const r:any=await db().prepare("SELECT data FROM records WHERE id=?").bind('fit-'+userId).first();return r?JSON.parse(r.data):{signals:[]};}
 // Products a shopper can actually buy: published, with at least one in-stock current size.
 async function buyable(){const ps=await rows('product'),vs:any[]=(await db().prepare('SELECT * FROM variants WHERE stock>0').all()).results;return ps.filter((p:any)=>p.published!==false&&vs.some(v=>v.product===p.id&&!RETIRED_SIZES.includes(v.size)));}
+// Published products with an in-stock flag, for smart search and the personalised feed.
+async function discoverable(){const ps=await rows('product'),vs:any[]=(await db().prepare('SELECT product,size FROM variants WHERE stock>0').all()).results,live=new Set(vs.filter(v=>!RETIRED_SIZES.includes(v.size)).map(v=>v.product));return ps.filter((p:any)=>p.published!==false&&p.category!=='Sarees').map((p:any)=>({...p,inStock:live.has(p.id)}));}
+// Product text embeddings are kept in D1 (kind 'embedding', id 'emb:<product>') and re-made only when a product's text changes.
+const vectorStore={async load(){const r:any[]=(await db().prepare("SELECT id,data FROM records WHERE kind='embedding'").all()).results;return new Map(r.map(x=>[String(x.id).slice(4),JSON.parse(x.data)]))},
+async save(entries:{id:string;h:string;v:number[]}[]){if(!entries.length)return;const now=new Date().toISOString();await db().batch(entries.map(e=>db().prepare("INSERT INTO records(id,kind,data,owner,created) VALUES(?,'embedding',?,NULL,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,created=excluded.created").bind('emb:'+e.id,JSON.stringify({h:e.h,v:e.v}),now)));}};
+// A product photo as a data URL for the vision model: store uploads straight from R2, other HTTPS photos fetched (max 4 MB).
+async function photoAsDataUrl(src:string){try{const key=src.match(/^\/api\/media\/([a-f0-9-]{36})/)?.[1];const bucket=(env as any).BUCKET;let buf:ArrayBuffer|null=null,type='image/jpeg';
+if(key&&bucket){const f=await bucket.get('t/'+key)||await bucket.get(key);if(f){buf=await f.arrayBuffer();type=f.httpMetadata?.contentType||'image/webp'}}
+else if(/^https:\/\//.test(src)){const r=await fetch(src,{signal:AbortSignal.timeout(8000)});if(r.ok&&/^image\//.test(r.headers.get('content-type')||'')){buf=await r.arrayBuffer();type=r.headers.get('content-type')!.split(';')[0]}}
+if(!buf||buf.byteLength>4e6)return '';let bin='';const bytes=new Uint8Array(buf);for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return 'data:'+type+';base64,'+btoa(bin);}catch{return ''}}
 async function rows(kind:string){let r=await db().prepare('SELECT * FROM records WHERE kind=? ORDER BY created DESC').bind(kind).all();return r.results.map((r:any)=>({...JSON.parse(r.data),id:r.id,owner:r.owner,created:r.created}));}
 async function write(kind:string,id:string,data:any,owner:string|null=null){await db().prepare('INSERT INTO records(id,kind,data,owner,created) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').bind(id,kind,JSON.stringify(data),owner,new Date().toISOString()).run();}
 async function initialised(){return !!(await db().prepare("SELECT id FROM records WHERE id='store-initialized'").first());}
@@ -108,6 +119,34 @@ if(action==='occasionPlan'){if(!await aiAllowed(req))return json({error:'Too man
 const brief=String(body.brief||'').trim();if(brief.length<8||brief.length>600)return json({error:'Describe your occasion in 8 to 600 characters.'},400);
 const ps=await buyable();if(!ps.length)return json({error:'The collection is being prepared. Please check back soon.'},409);
 const cfg:any=await settings();return json(await planOccasion(workersAi(),brief,ps,cfg.currency||'QAR'));}
+// ---------- Discovery (Workers AI): smart search, personalised feed, product copy ----------
+// Natural-language search: "red flowy dress with sleeves for summer" -> ranked product ids.
+if(action==='smartSearch'){const q=String(body.q||'').replace(/\s+/g,' ').trim();if(q.length<2||q.length>200)return json({error:'Search with 2 to 200 characters.'},400);
+if(!await aiAllowed(req,30,'search'))return json({error:'Too many searches. Please wait a minute and try again.'},429);
+const ps=await discoverable();if(!ps.length)return json({query:q,results:[],source:'rules'});
+const stamp=textHash(ps.map((p:any)=>p.id+p.price+p.inStock+p.colour+p.category).join('|'));
+return json(await cachedAi('search:'+stamp+':'+q.toLowerCase(),6,()=>smartSearch(workersAi(),q,ps,vectorStore)));}
+// Personalised feed: the browser sends what was viewed, saved and added on this device; for signed-in
+// shoppers the server adds their purchases and remembers views and saves across devices.
+if(action==='feed'){if(!await aiAllowed(req,20,'feed'))return json({error:'Too many requests. Please wait a minute and try again.'},429);
+const ps=await discoverable();if(!ps.length)return json({order:[],picks:[],source:'rules'});
+const known=new Set<string>(ps.map((p:any)=>p.id)),sig=cleanSignals(body.signals,known),u=await getCurrentUser();
+if(u){const orders=(await rows('order')).filter((o:any)=>o.owner===u.userId&&o.status!=='Cancelled');const vids=new Set(orders.flatMap((o:any)=>(o.items||[]).map((i:any)=>String(i.variant))));
+const vmap=new Map(((await db().prepare('SELECT id,product FROM variants').all()).results as any[]).map(v=>[v.id,v.product]));
+sig.purchased=[...new Set([...vids].map(v=>vmap.get(v)).filter((id:any)=>known.has(id)))] as string[];
+const tid='taste-'+u.userId,prev:any=await db().prepare('SELECT data FROM records WHERE id=?').bind(tid).first(),t=prev?JSON.parse(prev.data):{viewed:[],saved:[]};
+const merge=(a:string[]=[],b:string[]=[],n=20)=>[...new Set([...a,...b])].filter(id=>known.has(id)).slice(0,n);
+const next={viewed:merge(sig.viewed,t.viewed),saved:merge(sig.saved,t.saved,30)};sig.viewed=next.viewed;sig.saved=next.saved;
+if(JSON.stringify(next)!==JSON.stringify({viewed:t.viewed,saved:t.saved}))await write('taste',tid,{...next,updated:new Date().toISOString()},u.userId);}
+return json(await personalFeed(workersAi(),ps,sig,vectorStore));}
+// Signed-in shoppers can wipe the taste history kept for their feed.
+if(action==='tasteReset'){const u=await getCurrentUser();if(!u)return json({error:'Sign in required'},401);await db().prepare('DELETE FROM records WHERE id=?').bind('taste-'+u.userId).run();return json({ok:true});}
+// Admin: description, SEO title/description and search keywords written from the product photo.
+if(action==='productCopy'){if(!await admin())return json({error:'Access denied'},403);if(!await aiAllowed(req,12,'copy'))return json({error:'Too many requests. Please wait a minute and try again.'},429);
+const p=body.data&&typeof body.data==='object'?body.data:{};if(!String(p.name||'').trim())return json({error:'Add the product name first.'},400);
+let image=typeof body.image==='string'?body.image:'';if(image&&(!/^data:image\/(jpeg|png|webp);base64,/.test(image)||image.length>2_000_000))return json({error:'The photo must be a JPEG, PNG or WebP under 1.5 MB.'},400);
+if(!image&&p.image)image=await photoAsDataUrl(String(p.image));
+return json(await writeProductCopy(workersAi(),image||null,{...p,id:String(p.id||'draft'),name:String(p.name),price:Number(p.price)||0},knownOccasions(await rows('product'))));}
 // ---------- Life in Qatar (Workers AI) ----------
 if(['dressGuide','welcomeKit','groupTheme','festivalKit','styleSearch'].includes(action)&&!await aiAllowed(req))return json({error:'Too many requests. Please wait a minute and try again.'},429);
 // Homepage "Ask the 4L stylist": free-text shopping search with AI picks (rules fallback).

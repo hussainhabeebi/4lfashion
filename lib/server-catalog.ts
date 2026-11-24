@@ -35,3 +35,22 @@ export function leadImages(c: PublicCatalog | null) {
     .filter(p => p.category !== 'Sarees' && p.published !== false);
   return list.slice(0, 2).map(p => String(p.image || '')).filter(Boolean).map(thumb);
 }
+
+// Search-engine details for one product page: hand-written or AI-written SEO fields first,
+// then the product's own name and description. Also a schema.org Product for rich results.
+export function productSeo(c: PublicCatalog | null, id: string) {
+  const p = c?.products.find(x => x.id === id && x.published !== false && x.category !== 'Sarees');
+  if (!p) return null;
+  const text = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const name = text(p.name, 120), title = text(p.seoTitle, 70) || `${name} | 4L Fashion Doha`;
+  const description = text(p.seoDescription, 160) || text(p.description, 160) || `${name} from 4L Fashion, Old Airport Street, Doha.`;
+  const base = String((env as unknown as {APP_URL?: string}).APP_URL || '').replace(/\/+$/, '');
+  const image = String(p.image || ''), path = base + '/products/' + encodeURIComponent(id);
+  const stock = (c!.variants as {product?: unknown; stock?: unknown}[]).some(v => v.product === id && Number(v.stock) > 0);
+  const keywords = String(p.keywords || '').split(',').map(k => k.trim()).filter(Boolean);
+  const jsonLd = {'@context': 'https://schema.org', '@type': 'Product', name, description: text(p.description, 1000) || description, image: image ? [image] : undefined,
+    sku: text(p.code, 40) || undefined, brand: {'@type': 'Brand', name: text(p.brand, 60) || '4L Fashion'}, color: text(p.colour, 40) || undefined, material: text(p.fabric, 40) || undefined,
+    keywords: keywords.join(', ') || undefined,
+    offers: {'@type': 'Offer', priceCurrency: String(c!.settings.currency || 'QAR'), price: Number(p.price) || 0, url: path, availability: stock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock'}};
+  return {title, description, keywords, image, path, jsonLd};
+}

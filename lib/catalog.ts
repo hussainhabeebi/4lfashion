@@ -46,7 +46,8 @@ Product photos on this website are uploaded by our team. Customers cannot upload
 
 - When you sign in, we set one secure cookie that keeps you signed in for up to 7 days. It is removed when you sign out.
 - While you are signing in with Google, a temporary cookie is used to protect the sign-in. It expires after 10 minutes.
-- Your shopping bag and wishlist are saved in your browser's local storage on your own device, so they are still there when you come back. They are not sent to us until you place an order.
+- Your shopping bag, wishlist and recently viewed pieces are saved in your browser's local storage on your own device, so they are still there when you come back.
+- **Personalised picks:** to order the collection for you, the product IDs you viewed, saved or added to your bag are sent to us. If you are not signed in, they are used for that one request and not stored. If you are signed in, we keep your recent views and saves (and use your past orders) so your picks follow you across devices. Choose **Turn off** next to "Picked for you" to stop this; signed-in history is then deleted.
 
 We do not use advertising or tracking cookies.
 

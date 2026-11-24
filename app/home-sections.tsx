@@ -89,15 +89,19 @@ export function DohaThisMonth({money, onOpen, go}: {money: (n: number) => string
 }
 
 // ---------- 4. Picked for you + recently viewed ----------
-export function ForYou({catalog, saved, cart, card}: {catalog: HomeProduct[]; saved: string[]; cart: {product: string}[]; card: (p: any, i: number) => ReactNode}) {
+export function ForYou({catalog, saved, cart, card, feed, personal = true, onPersonal}: {catalog: HomeProduct[]; saved: string[]; cart: {product: string}[]; card: (p: any, i: number) => ReactNode;
+  feed?: {picks: {id: string; why: string}[]} | null; personal?: boolean; onPersonal?: (on: boolean) => void}) {
   const [viewed, setViewed] = useState<string[]>([]);
   useEffect(() => setViewed(readViewed()), []);
-  const picks = forYou(catalog, {saved, viewed, cart: cart.map(x => x.product)}, 4);
+  // Server feed (Workers AI embeddings + purchases) when available, else the on-device ranking.
+  const fromFeed = (feed?.picks || []).map(x => ({product: catalog.find(p => p.id === x.id), why: x.why})).filter(x => x.product) as {product: HomeProduct; why: string}[];
+  const picks = !personal ? [] : fromFeed.length >= 2 ? fromFeed.slice(0, 8) : forYou(catalog, {saved, viewed, cart: cart.map(x => x.product)}, 4);
+  if (!personal && onPersonal && (saved.length || viewed.length)) return <p className="smart-note h-personal-off"><Sparkles size={13}/> Personalised picks are off. <button className="text-link" onClick={() => onPersonal(true)}>Turn them on</button></p>;
   const recent = viewed.map(id => catalog.find(p => p.id === id)).filter(Boolean).slice(0, 8) as HomeProduct[];
   if (!picks.length && !recent.length) return null;
   return <>
     {picks.length > 0 && <section className="h-foryou">
-      <div className="section-heading"><div><span className="h-ai-badge"><Sparkles size={13}/> PICKED FOR YOU</span><h2>Chosen from what you love.</h2></div></div>
+      <div className="section-heading"><div><span className="h-ai-badge"><Sparkles size={13}/> PICKED FOR YOU</span><h2>Chosen from what you love.</h2></div>{onPersonal && <button className="text-link h-personal-toggle" onClick={() => onPersonal(false)}>Not for me? Turn off</button>}</div>
       <div className="h-rail">{picks.map((x, i) => <div className="h-rail-item" key={x.product.id}>{card(x.product, i + 4)}<small className="h-why"><Sparkles size={11}/> {x.why}</small></div>)}</div>
     </section>}
     {recent.length > 0 && <section className="h-recent">

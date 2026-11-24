@@ -820,3 +820,16 @@ main>section.h-visit{display:grid;grid-template-columns:1fr 1.2fr;gap:0;max-widt
 .return-detail h2{margin:8px 0 4px}
 .return-detail table{margin-top:16px}
 @media(max-width:760px){.return-line{grid-template-columns:40px 1fr;}.return-line .qty-pick,.return-line .num{grid-column:2}.returns-filters .returns-total{margin-left:0;width:100%}}
+/* Workers AI discovery: smart search note, personalised feed toggle, AI product copy */
+.smart-note{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 0;font-size:13px;color:var(--wine)}
+.smart-note span{background:#f6e6ea;border-radius:999px;padding:3px 10px;font-size:12px;color:var(--wine)}
+.smart-note .text-link{font-size:13px}
+.h-personal-toggle{font-size:12px;align-self:flex-end;white-space:nowrap}
+.h-personal-off{justify-content:center;margin:18px auto}
+.ai-copy{border:1px solid #ead7dc;background:linear-gradient(180deg,#fdf7f8,#fbf6ee);border-radius:12px;padding:14px;margin:10px 0;display:grid;gap:10px}
+.ai-copy h4{margin:0;display:flex;align-items:center;gap:6px;color:var(--wine);font-size:14px}
+.ai-copy dl{margin:0;display:grid;gap:8px}
+.ai-copy dt{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#8a7a76}
+.ai-copy dd{margin:2px 0 0;white-space:pre-line;font-size:13px;line-height:1.45}
+.ai-copy small{color:#8a7a76}
+.ai-copy .actions{display:flex;gap:8px;flex-wrap:wrap}
