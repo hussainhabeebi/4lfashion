@@ -820,3 +820,9 @@ main>section.h-visit{display:grid;grid-template-columns:1fr 1.2fr;gap:0;max-widt
 .return-detail h2{margin:8px 0 4px}
 .return-detail table{margin-top:16px}
 @media(max-width:760px){.return-line{grid-template-columns:40px 1fr;}.return-line .qty-pick,.return-line .num{grid-column:2}.returns-filters .returns-total{margin-left:0;width:100%}}
+.saved-details-note{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start;margin:0 0 16px;padding:14px 16px;background:#f3f8f2;border:1px solid #d6e8d2;border-radius:8px;color:#2e5b2a}
+.saved-details-note>div{flex:1;min-width:200px}
+.saved-details-note b{display:block;font-weight:600}
+.saved-details-note p{margin:2px 0 0;font-size:13px;color:#4c6b48;line-height:1.5}
+.saved-details-note .text-link{font-size:12px;color:#7a5b52;align-self:center}
+.save-details{display:flex;align-items:center;gap:8px;margin:18px 0 6px;font-size:13px;text-transform:none}
