@@ -111,6 +111,18 @@ assert.equal(sql.prepare("SELECT COUNT(*) n FROM records WHERE kind='order' AND 
 assert.equal(sql.prepare('SELECT COUNT(*) n FROM auth_users WHERE id=?').get('alice').n,0);assert.equal(sql.prepare('SELECT COUNT(*) n FROM auth_sessions WHERE user_id=?').get('alice').n,0);
 assert.equal((await post('deleteCustomer',{id:cid})).status,404);
 
+// ---- Saved customer details (Remember me) ----
+{as(null);assert.equal((await post('profile',{data:{name:'X'}})).status,401,'sign in required');
+as(alice);let pr=await post('profile',{data:{name:'Alice Smith',phone:'55551234',addrBuilding:'70',addrStreet:'310',addrZone:'26',area:'Doha',marketing:'on',isAdmin:true,role:'owner',address:'Building 70, Street 310, Zone 26, Doha'}});
+assert.equal(pr.status,200);assert.equal(pr.data.profile.isAdmin,undefined,'unknown fields dropped');assert.equal(pr.data.profile.role,undefined);
+// Saving again from checkout (no marketing field) keeps the newsletter choice and merges the new phone
+pr=await post('profile',{data:{name:'Alice Smith',phone:'+974 5555 9999',addrBuilding:'70',addrStreet:'310',addrZone:'26',area:'Doha',addrLandmark:'x'.repeat(900)}});
+assert.equal(pr.data.profile.marketing,'on','merged, not replaced');assert.equal(pr.data.profile.phone,'+974 5555 9999');assert.equal(pr.data.profile.addrLandmark.length,300,'length limited');
+// Unticking the newsletter box is saved
+pr=await post('profile',{data:{marketing:''}});assert.equal(pr.data.profile.marketing,'');assert.equal(pr.data.profile.name,'Alice Smith');
+const acct=(await get('account')).data;assert.equal(acct.profile.phone,'+974 5555 9999','account returns saved details for checkout');
+as(bob);assert.equal(((await get('account')).data.profile||{}).phone,undefined,'other customers never see them');}
+
 // ---- Returns after delivery (staff) ----
 {const ordersLib=await import(ordersUrl);
 const admins=async()=>(await get('admin')).data;
@@ -180,4 +192,4 @@ assert.ok(!JSON.stringify(mine).includes('another colour'),'staff note is not sh
 for(const k of Object.keys(globalThis.__testEnv))if(k!=='DB')delete globalThis.__testEnv[k];sent.length=0;as(alice);
 r=await post('checkout',{requestId:crypto.randomUUID(),name:'Alice',email:alice.email,phone:'55551234',address:'B1',items:[{variant:'p2-L',qty:1}]});assert.equal(r.status,200);assert.equal(sent.length,0);
 
-console.log('PASS: order cancellation (whole and by item) with restock and totals, customer/staff permissions, refunds, staff notes, timelines, email and WhatsApp notifications, and staff returns (permissions, validation, atomic restock, refund after discount, net sales, duplicates, statuses).');
+console.log('PASS: order cancellation (whole and by item) with restock and totals, customer/staff permissions, refunds, staff notes, timelines, email and WhatsApp notifications, saved customer details, and staff returns (permissions, validation, atomic restock, refund after discount, net sales, duplicates, statuses).');

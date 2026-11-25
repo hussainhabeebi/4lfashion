@@ -22,7 +22,7 @@ export const products=[
 // Structure follows the store's supplied policy; each section describes what this site
 // actually does. Saved settings without this version show this text until the settings
 // are next saved in the admin; after that the admin's own edits are kept.
-export const PRIVACY_POLICY_VERSION=1;
+export const PRIVACY_POLICY_VERSION=2;
 export const PRIVACY_POLICY = `## Who we are
 
 Our website address is: https://4lfashion.com.qa. 4L Fashion is a clothing store in Doha, Qatar. When we say "we" or "us" in this policy, we mean 4L Fashion.
@@ -31,6 +31,7 @@ Our website address is: https://4lfashion.com.qa. 4L Fashion is a clothing store
 
 - **Orders:** your name, email address, phone number, delivery address, the items you buy and any notes you add (such as measurements or a gift message). We use these to process, deliver and support your order.
 - **Your account:** if you sign in with Google, we receive your name and email address from Google. We do not receive your Google password.
+- **Saved details:** if you are signed in and tick **Save my details** at checkout (or save them under My Account), we keep your name, phone number and delivery address on your account so they are filled in next time. You can change them under My Account at any time.
 - **Returns and exchanges:** the details you give us when you request a return or size exchange.
 - **Updates:** your email address if you sign up for our newsletter or a back-in-stock alert.
 
@@ -47,6 +48,7 @@ Product photos on this website are uploaded by our team. Customers cannot upload
 - When you sign in, we set one secure cookie that keeps you signed in for up to 7 days. It is removed when you sign out.
 - While you are signing in with Google, a temporary cookie is used to protect the sign-in. It expires after 10 minutes.
 - Your shopping bag and wishlist are saved in your browser's local storage on your own device, so they are still there when you come back. They are not sent to us until you place an order.
+- If you check out without signing in and tick **Save my details**, your name, email, phone number and delivery address are saved in your browser's local storage on that device only, so they are filled in next time. Choose **Not you? Forget these details** at checkout to remove them.
 
 We do not use advertising or tracking cookies.
 

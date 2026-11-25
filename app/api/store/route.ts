@@ -87,7 +87,15 @@ await write('customer','customer-'+order.email,{name:order.name,email:order.emai
 if(!pos){try{const cfg:any=await settings();const sent=[...await notifyCustomer(env as any,{id,...order} as any,'confirmed',cfg),...await notifyStore(env as any,{id,...order} as any,cfg)];const saved=await getOrder(id);if(saved)await logSends(saved,sent)}catch{}}
 return json({id,...order});}
 if(action==='subscribe'){if(!body.email||!/^.+@.+\..+$/.test(body.email))return json({error:'Valid email required'},400);await write('subscriber','sub-'+String(body.email).toLowerCase(),{email:body.email,variant:body.variant||null,type:body.variant?'back-in-stock':'newsletter'});return json({ok:true});}
-if(action==='profile'||action==='return'||action==='review'){const u=await getCurrentUser();if(!u)return json({error:'Please sign in'},401);if(action==='profile'){await write('profile','profile-'+u.userId,body.data,u.userId);return json({ok:true});}const o=(await rows('order')).find((x:any)=>x.id===body.data.orderId&&x.owner===u.userId);if(!o)return json({error:'Order not found'},404);const returnId=crypto.randomUUID();await write(action,returnId,{...body.data,status:'Pending'},u.userId);
+if(action==='profile'||action==='return'||action==='review'){const u=await getCurrentUser();if(!u)return json({error:'Please sign in'},401);if(action==='profile'){
+// Saved customer details: only known fields, each length-limited, merged into what is already saved
+// (so saving from checkout keeps marketing preferences and vice versa).
+const limits:Record<string,number>={name:120,email:160,phone:40,addrFlat:20,addrBuilding:20,addrStreet:20,addrZone:20,area:60,addrLandmark:300,address:400,marketing:3};
+const src=body.data&&typeof body.data==='object'?body.data:{},clean:Record<string,string>={};
+for(const [k,max] of Object.entries(limits)){const v=(src as any)[k];if(typeof v==='string'||typeof v==='number')clean[k]=String(v).trim().slice(0,max)}
+if('marketing' in clean&&clean.marketing!=='on')clean.marketing='';
+const prev:any=await db().prepare("SELECT data FROM records WHERE id=? AND kind='profile'").bind('profile-'+u.userId).first();
+const profile={...(prev?JSON.parse(prev.data):{}),...clean};await write('profile','profile-'+u.userId,profile,u.userId);return json({ok:true,profile});}const o=(await rows('order')).find((x:any)=>x.id===body.data.orderId&&x.owner===u.userId);if(!o)return json({error:'Order not found'},404);const returnId=crypto.randomUUID();await write(action,returnId,{...body.data,status:'Pending'},u.userId);
 if(action==='return'){
 // Fit memory: read fit problems from the reason and remember them against the returned size and cut.
 try{const line=o.items.find((l:any)=>l.variant===body.data.variant)||(o.items.length===1?o.items[0]:null);
