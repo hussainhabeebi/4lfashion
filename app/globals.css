@@ -826,3 +826,5 @@ main>section.h-visit{display:grid;grid-template-columns:1fr 1.2fr;gap:0;max-widt
 .saved-details-note p{margin:2px 0 0;font-size:13px;color:#4c6b48;line-height:1.5}
 .saved-details-note .text-link{font-size:12px;color:#7a5b52;align-self:center}
 .save-details{display:flex;align-items:center;gap:8px;margin:18px 0 6px;font-size:13px;text-transform:none}
+.signin-hint{font-size:13px;margin:0 0 14px}
+.signin-hint a{color:var(--wine);text-decoration:underline;font-weight:600}
