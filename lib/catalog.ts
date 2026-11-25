@@ -22,7 +22,7 @@ export const products=[
 // Structure follows the store's supplied policy; each section describes what this site
 // actually does. Saved settings without this version show this text until the settings
 // are next saved in the admin; after that the admin's own edits are kept.
-export const PRIVACY_POLICY_VERSION=2;
+export const PRIVACY_POLICY_VERSION=3;
 export const PRIVACY_POLICY = `## Who we are
 
 Our website address is: https://4lfashion.com.qa. 4L Fashion is a clothing store in Doha, Qatar. When we say "we" or "us" in this policy, we mean 4L Fashion.
@@ -45,7 +45,7 @@ Product photos on this website are uploaded by our team. Customers cannot upload
 
 ## Cookies
 
-- When you sign in, we set one secure cookie that keeps you signed in for up to 7 days. It is removed when you sign out.
+- When you sign in, we set one secure cookie that keeps you signed in for 30 days. Each time you come back, the 30 days start again (at most once a day), so you stay signed in while you keep visiting. It is removed when you sign out.
 - While you are signing in with Google, a temporary cookie is used to protect the sign-in. It expires after 10 minutes.
 - Your shopping bag and wishlist are saved in your browser's local storage on your own device, so they are still there when you come back. They are not sent to us until you place an order.
 - If you check out without signing in and tick **Save my details**, your name, email, phone number and delivery address are saved in your browser's local storage on that device only, so they are filled in next time. Choose **Not you? Forget these details** at checkout to remove them.

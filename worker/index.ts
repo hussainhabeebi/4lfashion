@@ -2,6 +2,7 @@ import handler from "vinext/server/fetch-handler";
 import { MEDIA_PATH, serveMedia } from "../lib/media-serve";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
+import { renewSession } from "../lib/auth-core";
 
 const worker = {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -29,7 +30,14 @@ const worker = {
       };
     }
     return runWithConnectorBinding(binding, async () => {
-      const response = await handler.fetch(request, env, ctx);
+      let response = await handler.fetch(request, env, ctx);
+      // Keep signed-in customers signed in: the shop loads /api/store on every visit, so renew there.
+      if (request.method === "GET" && new URL(request.url).pathname === "/api/store" && response.ok) {
+        try {
+          const renewed = await renewSession(env as unknown as Parameters<typeof renewSession>[0], request.headers.get("cookie"));
+          if (renewed) { const headers = new Headers(response.headers); headers.append("Set-Cookie", renewed); response = new Response(response.body, { status: response.status, statusText: response.statusText, headers }); }
+        } catch { /* renewal is best-effort; the session itself is unchanged */ }
+      }
       if (response.headers.get("Content-Type")?.includes("text/html")) {
         const headers = new Headers(response.headers);
         headers.set("Cache-Control", "private, no-store, max-age=0");
