@@ -7,6 +7,19 @@ export const occasions=['Eid','Wedding','Onam','Everyday'];
 export const occasionList=(v:unknown)=>String(v||'').split(',').map(s=>s.trim()).filter(Boolean);
 // Standard occasions first, then any custom occasions used on products.
 export const allOccasions=(products:{occasion?:unknown}[])=>[...new Set([...occasions,...products.flatMap(p=>occasionList(p.occasion))])];
+// ---- Colour variations: one product listing can be sold in several colours. ----
+// Each colour is a set of variant rows (colour + size + stock). `colourImages` on the
+// product holds a JSON map of colour -> photo URL, and `retiredColours` lists colours
+// removed from sale that still have past orders.
+const SWATCHES:Record<string,string>={Wine:'#713449',Maroon:'#6b1e2e',Ivory:'#e7dfc6',Cream:'#efe6d2',Rose:'#c99490',Pink:'#e3a5b5',Peach:'#f0b89a',Sage:'#879383',Mint:'#a8d5ba',Gold:'#bc9b5f',Mustard:'#d0a43c',Blue:'#6f88a5',Navy:'#22314f','Sky blue':'#9cc3e0',Teal:'#2f7a7a',Green:'#3f6b45','Bottle green':'#1f4b35',Black:'#292726',White:'#f8f7f3',Grey:'#9a9692',Beige:'#d8c7a8',Brown:'#6e4b36',Red:'#b3262e',Orange:'#dd7a32',Yellow:'#e8c94a',Purple:'#6a3f7a',Lavender:'#b8a6d9',Lilac:'#c4a7d6',Magenta:'#b0306f',Silver:'#c0c0c0'};
+/** CSS colour for a swatch dot; falls back to the name itself (e.g. "teal"). */
+export const swatchColour=(name:unknown)=>{const n=String(name||'').trim(),k=Object.keys(SWATCHES).find(x=>x.toLowerCase()===n.toLowerCase());return k?SWATCHES[k]:n.toLowerCase().replace(/\s+/g,'')};
+export const parseColourImages=(v:unknown):Record<string,string>=>{if(v&&typeof v==='object')return v as Record<string,string>;try{const o=JSON.parse(String(v||'{}'));return o&&typeof o==='object'?o:{}}catch{return {}}};
+export const retiredColours=(p:{retiredColours?:unknown}):string[]=>Array.isArray(p?.retiredColours)?p.retiredColours.map(String):[];
+/** Colours a product is offered in: its main colour first, then the others in stock-row order. */
+export function productColours(p:{id:string;colour?:unknown;retiredColours?:unknown},variants:{product:string;colour:string}[]){const gone=retiredColours(p),main=String(p.colour||'').trim();const list=[...new Set(variants.filter(v=>v.product===p.id).map(v=>v.colour))].filter(c=>c&&!gone.includes(c));return list.includes(main)||!list.length?[main,...list.filter(c=>c!==main)].filter(Boolean):list;}
+/** Photo to show for a colour: its own photo, or the product's main photo. */
+export const colourPhoto=(p:{image?:unknown;colourImages?:unknown},colour:string)=>parseColourImages(p.colourImages)[colour]||String(p.image||'');
 export const categories=['All pieces','Salwar suits','Kurtas & sets','Occasion wear','Everyday essentials'];
 export const products=[
 {id:'p1',name:'The Gulmohar Silk Set',category:'Salwar suits',price:285,oldPrice:345,colour:'Wine',fabric:'Silk blend',occasion:'Wedding',fit:'Relaxed',image:'https://images.unsplash.com/photo-1585487000160-6ebcfceb0d03?fm=webp&fit=crop&w=800&q=72',tag:'Bestseller'},
