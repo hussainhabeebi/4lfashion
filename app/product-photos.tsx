@@ -28,8 +28,10 @@ export async function addThumb(url: string, file: Blob) {
   return (await fetch('/api/media', {method: 'POST', body: fd})).ok;
 }
 
-export default function ProductPhotos({image, gallery, onChange, notify}: {
+export default function ProductPhotos({image, gallery, onChange, notify, title = 'Product photos', hint = 'first photo is the main image', compact = false}: {
   image: string; gallery: string; onChange: (image: string, gallery: string) => void; notify: (m: string) => void;
+  /** Heading and hint text; colour photo sets reuse this component with their own labels. */
+  title?: string; hint?: string; compact?: boolean;
 }) {
   const photos = photoList(image, gallery);
   const [progress, setProgress] = useState(''), [dragging, setDragging] = useState(false), [link, setLink] = useState('');
@@ -67,8 +69,8 @@ export default function ProductPhotos({image, gallery, onChange, notify}: {
     setLink('');
   }
 
-  return <div className="product-photos">
-    <div className="between"><h3>Product photos</h3><small className="muted">{photos.length}/{MAX_PHOTOS} · first photo is the main image</small></div>
+  return <div className={'product-photos' + (compact ? ' compact' : '')}>
+    <div className="between">{compact ? <h4>{title}</h4> : <h3>{title}</h3>}<small className="muted">{photos.length}/{MAX_PHOTOS} · {hint}</small></div>
     <label className={'photo-drop' + (dragging ? ' dragging' : '') + (progress ? ' busy' : '')}
       onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
       onDrop={e => { e.preventDefault(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}>
