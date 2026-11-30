@@ -456,10 +456,10 @@ nav.stuck .nav-logo{opacity:1;transform:translateY(-50%) scale(1);pointer-events
 .favourite-photo{display:grid;grid-template-columns:180px 1fr;gap:18px;align-items:start;margin-top:12px}
 .favourite-photo label{display:grid;gap:6px;font-size:13px}
 .favourite-photo .primary{margin-top:12px;display:inline-flex;gap:8px;align-items:center}
-.photo-drop{position:relative;aspect-ratio:3/4;border:1.5px dashed var(--line);border-radius:10px;overflow:hidden;cursor:pointer;display:grid!important;place-items:center;background:#fff;color:var(--muted)}
-.photo-drop span{display:grid;justify-items:center;gap:6px}
-.photo-drop img{width:100%;height:100%;object-fit:cover}
-.photo-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.favourite-photo .photo-drop{position:relative;aspect-ratio:3/4;border:1.5px dashed var(--line);border-radius:10px;overflow:hidden;cursor:pointer;display:grid!important;place-items:center;background:#fff;color:var(--muted)}
+.favourite-photo .photo-drop span{display:grid;justify-items:center;gap:6px}
+.favourite-photo .photo-drop img{width:100%;height:100%;object-fit:cover}
+.favourite-photo .photo-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .ai-read{font-size:12px;line-height:1.5;margin:12px 0 0;padding:9px 11px;border-radius:8px;background:#f0e7d8}
 .ai-read.low{background:#fbf1ec}
 .measure-grid{grid-template-columns:repeat(3,1fr);margin-bottom:12px}
@@ -492,7 +492,7 @@ nav.stuck .nav-logo{opacity:1;transform:translateY(-50%) scale(1);pointer-events
 .planner-look ul{padding-left:18px;margin:8px 0 12px;color:var(--muted);font-size:13px;line-height:1.6}
 .planner-look .outline{display:inline-flex;gap:6px;align-items:center}
 @media (max-width:700px){
-  .favourite-photo{grid-template-columns:1fr}.photo-drop{max-width:220px}
+  .favourite-photo{grid-template-columns:1fr}.favourite-photo .photo-drop{max-width:220px}
   .measure-grid{grid-template-columns:repeat(2,1fr)}
   .planner-look{grid-template-columns:110px 1fr;gap:14px;padding:12px}
   .planner-cta{margin:28px 16px;padding:24px 20px}
