@@ -45,6 +45,11 @@ const navy=SIZES_T.map(size=>({colour:'Navy',size,stock:size==='L'?4:0}));
 assert.equal((await post('save',{kind:'product',id:'p2',data:{...pd(),colourImages:JSON.stringify({Navy:'https://example.test/navy.webp'})},variants:[...ivory,...navy]})).status,200);
 const nv=rows().filter(v=>v.colour==='Navy');assert.equal(nv.length,SIZES_T.length);assert.equal(nv.find(v=>v.size==='L').stock,4);
 assert.equal(new Set(rows().map(v=>v.barcode)).size,rows().length,'every colour/size has its own barcode');
+// Each colour can hold several photos (comma-separated); the product page shows that colour's set.
+{const cat=await import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(fs.readFileSync('lib/catalog.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));const p={image:'https://e.test/main.webp',gallery:'https://e.test/back.webp',colourImages:JSON.stringify({Navy:'https://e.test/n1.webp,https://e.test/n2.webp, https://e.test/n3.webp'})};
+assert.deepEqual(cat.colourPhotos(p,'Navy'),['https://e.test/n1.webp','https://e.test/n2.webp','https://e.test/n3.webp']);assert.equal(cat.colourPhoto(p,'Navy'),'https://e.test/n1.webp');
+assert.deepEqual(cat.colourPhotos(p,'Ivory'),['https://e.test/main.webp','https://e.test/back.webp'],'a colour without its own photos uses the product photos');
+assert.equal(cat.colourPhoto({image:'x',colourImages:JSON.stringify({Navy:'https://e.test/old.webp'})},'Navy'),'https://e.test/old.webp','single-photo colours saved earlier still work');}
 const navyL=nv.find(v=>v.size==='L');
 assert.equal((await post('save',{kind:'product',id:'p2',data:pd(),variants:[...ivory,...navy,{colour:'navy',size:'M',stock:1}]})).status,400,'colour names are unique regardless of case');
 // Rename Navy -> Midnight keeps the same stock rows.

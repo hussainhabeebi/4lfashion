@@ -62,6 +62,12 @@ body:has(.admin-shell){padding-bottom:0}
 .photo-order button{width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,.92);color:var(--ink)}
 .photo-order button:disabled{visibility:hidden}
 .photo-grid figure:hover .photo-main,.photo-grid figure:hover .photo-order,.photo-grid figure:focus-within .photo-main,.photo-grid figure:focus-within .photo-order{opacity:1}
+.colour-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px;margin:14px 0 4px}
+.colour-gallery figure{position:relative;margin:0;aspect-ratio:3/4;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#f4f1ec}
+.colour-gallery figure.main{border:2px solid var(--wine)}
+.colour-gallery img{width:100%;height:100%;object-fit:cover}
+.colour-gallery figure:hover .photo-order,.colour-gallery figure:focus-within .photo-order{opacity:1}
+.colour-photo-note{font-size:12px;margin:10px 0 0}.colour-photo-note.hint{color:#8a5a12}.colour-upload.disabled{opacity:.5;cursor:not-allowed}.colour-upload.disabled input{cursor:not-allowed}
 @media(hover:none){.photo-main,.photo-order{opacity:1}}
 .photo-link{display:flex;gap:12px;align-items:center}
 .photo-link input{flex:1;font-size:12px;padding:9px 11px}
