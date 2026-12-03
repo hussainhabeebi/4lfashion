@@ -147,7 +147,7 @@ r=await post('dressGuide',{question:'We are invited to a majlis'});assert.equal(
 assert.ok(!r.data.picks.some(p=>p.productId==='ghost'));assert.equal(r.data.picks.find(p=>p.productId==='p2').why,'Ivory cotton kurta, easy and modest.');
 assert.match(aiCalls.at(-1).messages[0].content,/Majlis or Qatari home visit/,'model is grounded in the checked norms');
 r=await post('styleSearch',{question:'Eid outfit in gold under 400'});assert.equal(r.data.source,'ai');assert.equal(r.data.picks[0].productId,'p5');assert.equal(r.data.picks[0].why,'Gold silk for Eid.');assert.ok(!r.data.picks.some(p=>p.productId==='ghost'||p.productId==='p8'),'AI picks over budget or unknown are dropped');assert.equal(r.data.tips[0],'Add jhumkas.');
-const before=aiCalls.length;r=await get('qatarMonth');assert.equal(r.data.source,'ai');assert.equal(r.data.intro,'November is lovely in Doha.'.replace('November',r.data.climate.month));
+const before=aiCalls.length;r=await get('qatarMonth');assert.equal(r.data.source,'ai');assert.equal(r.data.intro,'November is lovely in Doha.','the mocked model reply is passed through unchanged');
 r=await get('qatarMonth');assert.equal(aiCalls.length,before+1,'month guide is cached for everyone');
 r=await post('festivalKit',{festival:'onam'});assert.equal(r.data.intro,'Happy Onam!');assert.equal(r.data.call[0],'Share your sadya on video.');
 await post('festivalKit',{festival:'onam'});assert.equal(aiCalls.filter(c=>c.messages[0].content.includes('far from family')).length,1,'festival kit cached');
