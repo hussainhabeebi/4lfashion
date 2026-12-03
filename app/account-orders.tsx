@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {ArrowLeft, Ban, Check, FileText, MessageCircle, Package, Truck} from 'lucide-react';
 import {activeQty, customerCanCancel, itemCount, timelineOf, type Order} from '../lib/orders';
 import {invoiceHtml, printHtml} from './order-docs';
+import {ReviewYourPieces} from './discovery';
 
 const qar = (fils: number) => 'QAR ' + (fils / 100).toLocaleString('en-QA', {maximumFractionDigits: 2});
 const day = (iso?: string) => new Date(iso || Date.now()).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
@@ -11,10 +12,10 @@ const stepOf = (s: string) => s === 'Completed' ? 3 : STEPS.findIndex(x => x.key
 const label = (s: string) => s === 'Cancelled' ? 'Cancelled' : STEPS[stepOf(s)]?.label || s;
 
 type Api = (action: string, data?: Record<string, unknown>) => Promise<{order?: Order; learned?: unknown[]}>;
-export default function AccountOrders({orders, cfg, api, toast, onUpdate}: {orders: Order[]; cfg: Record<string, unknown>; api: Api; toast: (m: string) => void; onUpdate: (o: Order) => void}) {
+export default function AccountOrders({orders, reviews = [], cfg, api, toast, onUpdate}: {orders: Order[]; reviews?: {variant: string; rating: number; status: string}[]; cfg: Record<string, unknown>; api: Api; toast: (m: string) => void; onUpdate: (o: Order) => void}) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = orders.find(o => o.id === openId);
-  if (open) return <OrderView o={open} cfg={cfg} api={api} toast={toast} onUpdate={onUpdate} back={() => setOpenId(null)}/>;
+  if (open) return <OrderView o={open} reviews={reviews} cfg={cfg} api={api} toast={toast} onUpdate={onUpdate} back={() => setOpenId(null)}/>;
   if (!orders.length) return <p>No orders yet. Guest orders can be found using Track order.</p>;
   return <div className="my-orders">{orders.map(o => <button className="my-order-card" key={o.id} onClick={() => setOpenId(o.id)}>
     <div className="between"><b>{o.id}</b><span className={'badge ' + (o.status === 'Cancelled' ? 'red' : ['Delivered', 'Completed'].includes(o.status) ? 'green' : '')}>{label(o.status)}</span></div>
@@ -24,7 +25,7 @@ export default function AccountOrders({orders, cfg, api, toast, onUpdate}: {orde
   </button>)}</div>;
 }
 
-function OrderView({o, cfg, api, toast, onUpdate, back}: {o: Order; cfg: Record<string, unknown>; api: Api; toast: (m: string) => void; onUpdate: (o: Order) => void; back: () => void}) {
+function OrderView({o, reviews, cfg, api, toast, onUpdate, back}: {o: Order; reviews: {variant: string; rating: number; status: string}[]; cfg: Record<string, unknown>; api: Api; toast: (m: string) => void; onUpdate: (o: Order) => void; back: () => void}) {
   const [mode, setMode] = useState<null | 'all' | 'items'>(null);
   const [qty, setQty] = useState<Record<string, number>>({}), [reason, setReason] = useState(''), [busy, setBusy] = useState(false);
   const step = stepOf(o.status), cancelled = o.status === 'Cancelled', canCancel = customerCanCancel(o);
@@ -78,6 +79,7 @@ function OrderView({o, cfg, api, toast, onUpdate, back}: {o: Order; cfg: Record<
       <div><h3>Updates</h3><ul className="timeline">{[...timelineOf(o, false)].reverse().map((e, i) => <li key={i}><span className="dot"/><div><p>{e.message}</p><small className="muted">{day(e.at)}</small></div></li>)}</ul></div>
     </div>
 
+    {['Delivered', 'Completed', 'Partially Returned'].includes(o.status) && <ReviewYourPieces orderId={o.id} lines={o.items.filter(l => activeQty(l))} reviews={reviews} api={api as never} toast={toast}/>}
     {['Delivered', 'Completed'].includes(o.status) && <details className="return-request"><summary>Request a return or size exchange</summary>
       <form onSubmit={async e => { e.preventDefault(); try { const r = await api('return', {data: {...Object.fromEntries(new FormData(e.currentTarget)), orderId: o.id}}); toast(r.learned?.length ? 'Request received. We’ve saved this to your fit memory for future size notes.' : 'Request received. Our team will review it.'); } catch (err) { toast(err instanceof Error ? err.message : 'Could not send'); } }}>
         <select name="type"><option>Size exchange</option><option>Return</option></select>

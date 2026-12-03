@@ -84,3 +84,26 @@ export async function planOccasion(ai: AiBinding | undefined, text: string, prod
   const {looks, total} = planLooks(brief, products, picks);
   return {brief, looks, total, source: reply ? 'ai' as const : 'rules' as const};
 }
+
+// ---------- Visual search: describe the outfit in a shopper's photo ----------
+
+const OUTFIT_SCHEMA = {type: 'object', properties: {
+  garment: {type: 'string'}, colour: {type: 'string'}, fabric: {type: 'string'}, occasion: {type: 'string'},
+  keywords: {type: 'array', items: {type: 'string'}}, description: {type: 'string'}}, required: ['garment', 'colour', 'keywords', 'description']};
+
+/** Reads a photo of an outfit into plain search words (garment, colour, fabric, occasion). Null when unreadable. */
+export async function describeOutfitPhoto(ai: AiBinding | undefined, image: string): Promise<{description: string; terms: string[]} | null> {
+  if (!ai) return null;
+  const reply = await aiJson(ai, {model: VISION_MODEL, maxTokens: 300, timeoutMs: 30000, schema: OUTFIT_SCHEMA,
+    system: 'You help shoppers at a South Asian ladies fashion store in Doha find similar clothes. Look at the main outfit in the photo. '
+      + 'garment = one of: salwar suit, kurta, anarkali, co-ord, kaftan, dress, abaya, saree, lehenga, top. colour = the main colour in one or two simple words. '
+      + 'fabric = likely fabric (cotton, silk, linen, chiffon, georgette, chanderi) or empty. occasion = wedding, eid, party or everyday. '
+      + 'keywords = up to 6 short shopping words (embroidery, print, flared, straight, sleeves...). description = one short friendly sentence.',
+    user: [{type: 'text', text: 'Describe this outfit for a product search.'}, {type: 'image_url', image_url: {url: image}}]});
+  if (!reply) return null;
+  const clean = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z\s-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const keywords = Array.isArray(reply.keywords) ? reply.keywords.slice(0, 6).map(clean) : [];
+  const terms = [...new Set([reply.garment, reply.colour, reply.fabric, reply.occasion].map(clean).concat(keywords).flatMap(t => t.split(' ')).filter(t => t.length > 2))].slice(0, 12);
+  if (!terms.length) return null;
+  return {description: String(reply.description || '').slice(0, 200), terms};
+}
