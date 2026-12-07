@@ -1,9 +1,10 @@
 "use client";
 // Extra homepage sections: AI stylist search, AI tools, this month in Doha, personal picks,
 // product rails, shop by price / colour, offers, services and the Doha store visit.
-import {useEffect, useRef, useState, type ReactNode, type CSSProperties} from 'react';
+import {useEffect, useRef, useState, type ReactNode, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
 import {thumb} from '../lib/media';
-import {Sparkles, ArrowUpRight, Search, Loader2, Thermometer, CalendarHeart, Camera, MapPin, Ruler, Heart, Clock, Tag, Copy, Truck, Phone, MessageCircle, Gift, PackageSearch, HelpCircle, BookOpen, Wand2, ArrowRight} from 'lucide-react';
+import {Sparkles, ArrowUpRight, Search, Loader2, Thermometer, CalendarHeart, Camera, MapPin, Ruler, Heart, Clock, Tag, Copy, Truck, Phone, MessageCircle, Gift, PackageSearch, HelpCircle, BookOpen, Wand2, ArrowRight, Plus, ChevronLeft, ChevronRight, Play, Pause} from 'lucide-react';
+import {colourPhotos} from '../lib/catalog';
 import {forYou, readViewed, priceBands, colourSwatches, swatchColour, discount, type HomeProduct} from '../lib/home';
 
 type Api = (action: string, data?: Record<string, unknown>) => Promise<any>;
@@ -219,47 +220,159 @@ export function HeroSlider({slides}: {slides: Slide[]}) {
   </section>;
 }
 
-// ---------- Hanger hero: pieces hanging from a curved rail ----------
-// Tap a piece once to turn it (shows name and price on the back), tap again to open it.
-// Uses the same thumbnails as the product grid below, so it adds no extra photo downloads.
-type HangerProduct = {id: string; name: string; price: number; image?: string; colour?: string; category?: string};
-export function HangerHero({products, money, onOpen, onShop, eyebrow, tagline, title, subtitle, action}: {
-  products: HangerProduct[]; money: (n: number) => string; onOpen: (p: any) => void; onShop: () => void;
-  eyebrow: string; tagline: string; title: string; subtitle?: string; action: string;
+// ---------- Boutique hero: a lit shop wall, a moving rail of pieces, a basket and a till ----------
+// Hover a piece (or tap it on a phone) and it turns on its hanger to show its back photo.
+// Drag a piece into the basket to add it to the bag (on a phone: press and hold, then drag).
+// Every piece also has an Add button, so the same works from the keyboard.
+type BoutiqueProduct = {id: string; name: string; price: number; image?: string; gallery?: string; colourImages?: unknown; colour?: string; category?: string};
+type BagLine = {variant: string; name: string; image?: string; qty: number; price: number};
+const backPhoto = (p: BoutiqueProduct) => colourPhotos(p, String(p.colour || ''))[1] || '';
+export function BoutiqueHero({products, bag, money, onOpen, onAdd, onCheckout, onShop, eyebrow, tagline, title, subtitle, action}: {
+  products: BoutiqueProduct[]; bag: BagLine[]; money: (n: number) => string; onOpen: (p: BoutiqueProduct) => void; onAdd: (p: BoutiqueProduct) => void;
+  onCheckout: () => void; onShop: () => void; eyebrow: string; tagline: string; title: string; subtitle?: string; action: string;
 }) {
+  const pieces = products.filter(p => p.image).slice(0, 8);
   const [turned, setTurned] = useState(-1);
-  const pieces = products.filter(p => p.image).slice(0, 4);
-  const n = pieces.length;
-  return <section className="hanger-hero" aria-label={eyebrow}>
-    <div className="hh-head"><b>{eyebrow}</b><span/><small>{tagline}</small></div>
-    <div className="hh-stage" onClick={e => { if (e.target === e.currentTarget) setTurned(-1); }}>
-      <svg className="hh-rail" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id="hhRail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f4f1ee"/><stop offset=".5" stopColor="#9b938d"/><stop offset="1" stopColor="#5d5652"/></linearGradient></defs>
-        <path d="M-2 3 Q50 19 102 3" fill="none" stroke="url(#hhRail)" strokeWidth="2.4" vectorEffect="non-scaling-stroke" strokeLinecap="round"/>
-      </svg>
-      <div className="hh-row">
+  const [paused, setPaused] = useState(false), [hovering, setHovering] = useState(false);
+  const [ghost, setGhost] = useState<{src: string; x: number; y: number} | null>(null);
+  const [over, setOver] = useState(false), [landed, setLanded] = useState('');
+  const rail = useRef<HTMLDivElement>(null), basket = useRef<HTMLDivElement>(null);
+  const drag = useRef<{p: BoutiqueProduct; src: string; x: number; y: number; on: boolean; touch: boolean; timer: number; moved: boolean} | null>(null);
+  const justDragged = useRef(false), edge = useRef({v: 0, raf: 0});
+  const total = bag.reduce((n, x) => n + x.price * x.qty, 0), count = bag.reduce((n, x) => n + x.qty, 0);
+
+  // The rail drifts along on its own, one piece at a time; it waits while a visitor is
+  // hovering, dragging or has paused it, and stays still for people who prefer less motion.
+  useEffect(() => {
+    if (paused || hovering || ghost || pieces.length < 2) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = window.setInterval(() => step(1, true), 3800);
+    return () => window.clearInterval(id);
+  }, [paused, hovering, ghost, pieces.length]);
+  function step(dir: number, wrap = false) {
+    const el = rail.current; if (!el) return;
+    const card = el.querySelector<HTMLElement>('.bh-piece'); const w = card ? card.offsetWidth + parseFloat(getComputedStyle(el).columnGap || '0') : el.clientWidth / 3;
+    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 4;
+    if (wrap && dir > 0 && end) el.scrollTo({left: 0, behavior: 'smooth'});
+    else el.scrollBy({left: dir * w, behavior: 'smooth'});
+  }
+
+  // ---- dragging (mouse, pen and touch all use pointer events) ----
+  const overBasket = (x: number, y: number) => { const r = basket.current?.getBoundingClientRect(); return !!r && x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12; };
+  useEffect(() => {
+    // While a touch drag is on, stop the page from scrolling under the finger.
+    const block = (e: TouchEvent) => { if (drag.current?.on) e.preventDefault(); };
+    window.addEventListener('touchmove', block, {passive: false});
+    return () => window.removeEventListener('touchmove', block);
+  }, []);
+  function start(e: ReactPointerEvent<HTMLElement>, p: BoutiqueProduct) {
+    if (e.button !== 0) return;
+    const touch = e.pointerType !== 'mouse', x = e.clientX, y = e.clientY;
+    const d = {p, src: thumb(p.image), x, y, on: false, touch, timer: 0, moved: false};
+    drag.current = d;
+    // On a phone a swipe still scrolls the rail; a press-and-hold picks the piece up.
+    if (touch) d.timer = window.setTimeout(() => { if (drag.current === d && !d.moved) { d.on = true; setGhost({src: d.src, x: d.x, y: d.y}); navigator.vibrate?.(12); } }, 320);
+    const move = (ev: PointerEvent) => {
+      const c = drag.current; if (!c) return;
+      const far = Math.hypot(ev.clientX - x, ev.clientY - y) > 8;
+      if (!c.on && far) { if (c.touch) { c.moved = true; return; } c.on = true; }
+      c.x = ev.clientX; c.y = ev.clientY;
+      if (c.on) { setGhost({src: c.src, x: ev.clientX, y: ev.clientY}); setOver(overBasket(ev.clientX, ev.clientY)); autoScroll(ev.clientY); }
+    };
+    const end = (ev: PointerEvent) => {
+      const c = drag.current; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+      cancelAnimationFrame(edge.current.raf); edge.current = {v: 0, raf: 0};
+      if (!c) return; window.clearTimeout(c.timer); drag.current = null;
+      if (c.on) {
+        justDragged.current = true; setTimeout(() => { justDragged.current = false; }, 50);
+        if (ev.type === 'pointerup' && overBasket(ev.clientX, ev.clientY)) { onAdd(c.p); setLanded(c.p.id); setTimeout(() => setLanded(''), 700); }
+      }
+      setGhost(null); setOver(false);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  }
+  // Near the top or bottom of the screen the page scrolls along with the dragged piece,
+  // so the basket can be reached on a small screen.
+  function autoScroll(y: number) {
+    const zone = 80, h = window.innerHeight;
+    edge.current.v = y > h - zone ? Math.ceil((y - (h - zone)) / 6) : y < zone ? -Math.ceil((zone - y) / 6) : 0;
+    if (!edge.current.v || edge.current.raf) return;
+    const tick = () => {
+      const c = drag.current, v = edge.current.v;
+      // Stop going down once the whole basket is on screen (clear of the phone tab bar).
+      const r = basket.current?.getBoundingClientRect(), shown = !!r && r.bottom <= window.innerHeight - 72;
+      if (!c?.on || !v || (v > 0 && shown)) { edge.current.raf = 0; return; }
+      window.scrollBy({top: v, behavior: 'instant'}); setOver(overBasket(c.x, c.y));
+      edge.current.raf = requestAnimationFrame(tick);
+    };
+    edge.current.raf = requestAnimationFrame(tick);
+  }
+  function tap(i: number, p: BoutiqueProduct) {
+    if (justDragged.current) return;
+    // A mouse already turned the piece on hover, so a click opens it; a finger turns first.
+    if (window.matchMedia('(hover: hover)').matches || turned === i) onOpen(p); else setTurned(i);
+  }
+
+  return <section className="boutique-hero" aria-label={eyebrow}>
+    <div className="bh-wall" aria-hidden="true"><span/><span/><span/></div>
+    <div className="bh-head">
+      <small className="bh-eyebrow">{eyebrow} <em><i/> {tagline}</em></small>
+      <h1>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+    </div>
+    <div className="bh-stage" onPointerEnter={e => { if (e.pointerType === 'mouse') setHovering(true); }} onPointerLeave={() => setHovering(false)}>
+      <div className="bh-rail-bar" aria-hidden="true"/>
+      <div className="bh-row" ref={rail}>
         {pieces.map((p, i) => {
-          const t = (i + .5) / n, sag = 4 * t * (1 - t);
-          const on = turned === i;
-          return <button key={p.id} className={'hh-piece' + (on ? ' on' : '')} style={{'--sag': sag.toFixed(3), '--i': i} as CSSProperties}
-            aria-label={on ? 'Open ' + p.name : 'Turn ' + p.name + ', ' + money(p.price)}
-            onClick={() => on ? onOpen(p) : setTurned(i)}>
-            <span className="hh-swing">
-              <svg className="hh-hanger" viewBox="0 0 60 34" aria-hidden="true"><path d="M30 13 V8 a4.5 4.5 0 1 1 4.5 -4.5" fill="none" stroke="#8d8781" strokeWidth="1.6" strokeLinecap="round"/><path d="M30 13 L4 31 Q2 33 5 33 H55 Q58 33 56 31 Z" fill="none" stroke="#a49d97" strokeWidth="1.6" strokeLinejoin="round"/></svg>
-              <span className="hh-tag">{money(p.price).replace('QAR ', 'QAR ')}</span>
-              <span className="hh-flip">
-                <span className="hh-face hh-front"><img src={thumb(p.image)} alt="" loading={i < 2 ? 'eager' : 'lazy'} fetchPriority={i < 2 ? 'high' : 'low'} decoding="async" draggable={false}/></span>
-                <span className="hh-face hh-back"><img src={thumb(p.image)} alt="" loading="lazy" decoding="async" draggable={false}/><span><small>{p.category || p.colour}</small><b>{p.name}</b><i>Look closer <ArrowUpRight size={12}/></i></span></span>
+          const back = backPhoto(p), on = turned === i;
+          return <div key={p.id} className={'bh-piece' + (on ? ' on' : '') + (ghost && drag.current?.p.id === p.id ? ' lifted' : '')} style={{'--i': i} as CSSProperties}>
+            <button className="bh-hang" aria-label={'Open ' + p.name + ', ' + money(p.price)}
+              onPointerDown={e => start(e, p)} onClick={() => tap(i, p)} onContextMenu={e => e.preventDefault()} onDragStart={e => e.preventDefault()}>
+              <span className="bh-swing">
+                <svg className="bh-hanger" viewBox="0 0 60 34" aria-hidden="true"><path d="M30 13 V8 a4.5 4.5 0 1 1 4.5 -4.5" fill="none" stroke="#8d8781" strokeWidth="1.6" strokeLinecap="round"/><path d="M30 13 L4 31 Q2 33 5 33 H55 Q58 33 56 31 Z" fill="none" stroke="#a49d97" strokeWidth="1.6" strokeLinejoin="round"/></svg>
+                <span className="bh-flip">
+                  <span className="bh-face bh-front"><img src={thumb(p.image)} alt="" loading={i < 3 ? 'eager' : 'lazy'} fetchPriority={i < 2 ? 'high' : 'low'} decoding="async" draggable={false}/></span>
+                  <span className={'bh-face bh-back' + (back ? ' photo' : '')}>
+                    <img src={thumb(back || p.image)} alt="" loading="lazy" decoding="async" draggable={false}/>
+                    <span><small>{back ? 'The back' : p.category || p.colour}</small><b>{p.name}</b><i>Look closer <ArrowUpRight size={12}/></i></span>
+                  </span>
+                </span>
               </span>
-            </span>
-          </button>;
+            </button>
+            <div className="bh-card"><b>{p.name}</b><span>{money(p.price)}</span>
+              <button aria-label={'Add ' + p.name + ' to basket'} onClick={() => onAdd(p)}><Plus size={13}/></button></div>
+          </div>;
         })}
       </div>
+      {pieces.length > 2 && <div className="bh-controls">
+        <button aria-label="Previous pieces" onClick={() => step(-1)}><ChevronLeft size={15}/></button>
+        <button aria-label={paused ? 'Play the rail' : 'Pause the rail'} onClick={() => setPaused(!paused)}>{paused ? <Play size={13}/> : <Pause size={13}/>}</button>
+        <button aria-label="Next pieces" onClick={() => step(1, true)}><ChevronRight size={15}/></button>
+      </div>}
+      <div className="bh-counter" aria-hidden="true"/>
     </div>
-    <div className="hh-foot">
-      <p className="hh-hint"><span/>Tap a piece to turn it · tap again to look closer</p>
-      <div className="hh-copy"><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}
-        <button onClick={onShop}>{action} <ArrowRight size={16}/></button></div>
+    <div className="bh-strip">
+      <div className="bh-intro"><small>01 / The rail</small><h2>Make it your look.</h2>
+        <p><span className="bh-mouse">Hover to see the back. Click for details, or drag a piece to your basket.</span><span className="bh-touch">Tap a piece to see the back. Press and hold, then drag it into your basket.</span></p>
+        <button className="bh-shop" onClick={onShop}>{action} <ArrowRight size={15}/></button></div>
+      <div className={'bh-basket' + (ghost ? ' ready' : '') + (over ? ' over' : '') + (landed ? ' landed' : '')} ref={basket}>
+        <small>02 / Your picks</small>
+        <div className="bh-basket-body">
+          <svg viewBox="0 0 220 120" aria-hidden="true" className="bh-basket-art">
+            <path d="M58 36 Q60 6 110 6 Q160 6 162 36" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round"/>
+            <path d="M14 38 H206 L190 112 H30 Z" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinejoin="round"/>
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => <line key={'v' + k} x1={34 + k * 19} y1="40" x2={40 + k * 17.5} y2="110" stroke="currentColor" strokeWidth="2"/>)}
+            {[0, 1, 2].map(k => <line key={'h' + k} x1={18 + k * 4} y1={58 + k * 18} x2={202 - k * 4} y2={58 + k * 18} stroke="currentColor" strokeWidth="2"/>)}
+          </svg>
+          <div className="bh-basket-items">{bag.slice(-4).map(x => <img key={x.variant} src={thumb(x.image)} alt="" decoding="async"/>)}</div>
+        </div>
+        <p role="status">{over ? 'Let go to add' : ghost ? 'Drop it in here' : count ? count + (count === 1 ? ' piece' : ' pieces') + ' in your basket' : 'Drag a piece in here'}</p>
+      </div>
+      <div className="bh-till"><small>03 / The till</small>
+        <div className="bh-screen"><span>Order total</span><b>{money(total)}</b></div>
+        <button className="bh-checkout" disabled={!count} onClick={onCheckout}>Checkout <ArrowUpRight size={15}/></button>
+      </div>
     </div>
+    {ghost && <img className="bh-ghost" src={ghost.src} alt="" style={{left: ghost.x, top: ghost.y}}/>}
   </section>;
 }
