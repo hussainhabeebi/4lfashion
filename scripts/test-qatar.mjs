@@ -138,7 +138,7 @@ assert.ok(joins.every(j=>j.status===200),JSON.stringify(joins.map(j=>j.status)))
 const aiCalls=[];
 globalThis.__testEnv.AI={async run(model,input){aiCalls.push(input);const sys=input.messages[0].content;
   if(sys.includes('dress-code question'))return {response:{answer:'For a majlis, wear something loose and ankle-length.',tips:['Carry a dupatta.'],picks:[{productId:'p8',why:'Black georgette.'},{productId:'p2',why:'Ivory cotton kurta, easy and modest.'},{productId:'ghost',why:'x'}]}};
-  if(sys.includes('monthly wardrobe'))return {response:{intro:'November is lovely in Doha.',tips:['Evenings by the sea get breezy.'],picks:[{productId:'p4',why:'Sage linen co-ord.'}]}};
+  if(sys.includes('monthly wardrobe'))return {response:{intro:new Date().toLocaleString('en',{month:'long',timeZone:'Asia/Qatar'})+' is lovely in Doha.',tips:['Evenings by the sea get breezy.'],picks:[{productId:'p4',why:'Sage linen co-ord.'}]}};
   if(sys.includes('far from family'))return {response:{intro:'Happy Onam!',call:['Share your sadya on video.'],picks:[{productId:'p7',why:'Kasavu for Onam.'}]}};
   if(sys.includes('free-text request'))return {response:{answer:'Gold for Eid, easy in the heat.',tips:['Add jhumkas.'],picks:[{productId:'p8',why:'Over budget.'},{productId:'p5',why:'Gold silk for Eid.'},{productId:'ghost',why:'x'}]}};
   if(sys.includes('just arrived'))return {response:{intro:'Welcome to Doha, Nair family!',tips:['Cover shoulders and knees in malls.'],why:[]}};
